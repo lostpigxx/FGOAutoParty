@@ -19,7 +19,12 @@ import {
   decodeConfig,
   encodeConfig,
   parseConfig,
+  parseSlotStore,
+  type CeSortMode,
+  type ConfigSlot,
   type ParsedConfig,
+  type PersistedConfig,
+  type SlotStore,
 } from "./config";
 import type { Ce, Servant } from "./types";
 
@@ -52,6 +57,8 @@ const state = {
   classFilter: new Set<string>(),
   traitFilter: new Set<string>(),
   ceOnly5: true,
+  /** 佩戴礼装列表排序方式 */
+  ceSort: "bonus" as CeSortMode,
 };
 
 let catalog: BondCeCatalog[] = [];
@@ -116,6 +123,11 @@ function esc(s: string): string {
   const div = document.createElement("div");
   div.textContent = s;
   return div.innerHTML;
+}
+
+/** 用于双引号属性值 (esc 不转义引号) */
+function escAttr(s: string): string {
+  return esc(s).replace(/"/g, "&quot;");
 }
 
 // ---------------------------------------------------------------------------
@@ -340,11 +352,13 @@ async function loadData() {
 /** 重新加载数据 (数据更新后调用, 会重新套用已保存的配置) */
 async function reloadData() {
   await loadData();
-  applySavedConfig();
+  applyActiveSlotConfig();
   renderSupportOptions();
   renderClassChips();
+  renderTraitChips();
   renderCeList();
   renderServantList();
+  renderSlotTabs();
   recalcNow();
 }
 
@@ -352,7 +366,12 @@ async function reloadData() {
 // 配置持久化 (localStorage + URL)
 // ---------------------------------------------------------------------------
 
-const LS_KEY = "fgo-bond-config-v2";
+/** 旧版单账号配置 (仅用于首次迁移为配置槽) */
+const LEGACY_LS_KEY = "fgo-bond-config-v2";
+/** 多账号配置槽 */
+const SLOTS_KEY = "fgo-bond-slots-v1";
+
+const slotStore: SlotStore = { v: 1, activeId: "", slots: [] };
 
 function availableCeIds(): Set<string> {
   return new Set(catalogById.keys());
@@ -376,6 +395,7 @@ function currentSettings() {
     classFilter: [...state.classFilter],
     traitFilter: [...state.traitFilter],
     rarityFilter: [...state.rarityFilter].map((r) => Number(r)),
+    ceSort: state.ceSort,
   };
 }
 
@@ -400,19 +420,38 @@ function currentViewFilters(): ServantViewFilters {
   };
 }
 
-/** 把当前状态写入 localStorage (在 recalc 末尾调用) */
+/** 当前 state 的完整配置快照 (v2) */
+function snapshotConfig(): PersistedConfig {
+  return buildConfig({
+    settings: currentSettings(),
+    ownedCes: state.ownedCes,
+    ownedSv: state.ownedSv,
+    allTitles: allTitles(),
+    locked: state.locked,
+    costumeOffTitles: currentCostumesOff(),
+    formSel: currentFormSel(),
+  });
+}
+
+function activeSlot(): ConfigSlot | undefined {
+  return slotStore.slots.find((s) => s.id === slotStore.activeId);
+}
+
+function saveSlotStore() {
+  try {
+    localStorage.setItem(SLOTS_KEY, JSON.stringify(slotStore));
+  } catch {
+    /* localStorage 不可用/满 — 忽略 */
+  }
+}
+
+/** 把当前状态写入 localStorage (当前账号配置槽, 在 recalc 末尾调用) */
 function persist() {
   try {
-    const cfg = buildConfig({
-      settings: currentSettings(),
-      ownedCes: state.ownedCes,
-      ownedSv: state.ownedSv,
-      allTitles: allTitles(),
-      locked: state.locked,
-      costumeOffTitles: currentCostumesOff(),
-      formSel: currentFormSel(),
-    });
-    localStorage.setItem(LS_KEY, JSON.stringify(cfg));
+    const slot = activeSlot();
+    if (!slot) return;
+    slot.config = snapshotConfig();
+    saveSlotStore();
   } catch {
     /* localStorage 不可用/满 — 忽略 */
   }
@@ -433,6 +472,7 @@ function applyParsed(p: ParsedConfig) {
   state.classFilter = new Set(p.settings.classFilter);
   state.traitFilter = new Set(p.settings.traitFilter);
   state.rarityFilter = new Set(p.settings.rarityFilter.map(String));
+  state.ceSort = p.settings.ceSort;
   // 剔除 <5% 鸡肋礼装 (目录未就绪时保留, boot 早期)
   // 持有即满破: 历史 false 归一为 true
   state.ownedCes = new Map(
@@ -475,40 +515,289 @@ function syncSettingsInputs() {
   });
 }
 
-function applySavedConfig(): boolean {
+function newSlotId(): string {
   try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (!raw) return false;
-    const p = parseConfig(raw, availableCeIds(), allTitles());
-    if (!p) return false;
-    applyParsed(p);
-    return true;
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `slot-${crypto.randomUUID()}`;
+    }
   } catch {
-    return false;
+    /* 回退到时间戳 + 随机数 */
+  }
+  return `slot-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** 取一个未被占用的槽名: base / base 2 / base 3 … */
+function uniqueSlotName(base: string): string {
+  const taken = new Set(slotStore.slots.map((s) => s.name));
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) {
+    const name = `${base} ${i}`;
+    if (!taken.has(name)) return name;
   }
 }
 
-function configLink(): string {
-  const cfg = buildConfig({
-    settings: currentSettings(),
-    ownedCes: state.ownedCes,
-    ownedSv: state.ownedSv,
+/** 新建空账号的默认名: 账号 1 / 账号 2 … */
+function nextAccountName(): string {
+  for (let i = 1; ; i++) {
+    const name = `账号 ${i}`;
+    if (!slotStore.slots.some((s) => s.name === name)) return name;
+  }
+}
+
+/** 新建空账号的默认配置 (与首次打开页面时的初始状态一致) */
+function defaultSlotConfig(): PersistedConfig {
+  return buildConfig({
+    settings: {
+      costLimit: 116,
+      ownSlots: 5,
+      maxCes: 5,
+      includeSupport: true,
+      supportMode: "auto",
+      supportMode2: "none",
+      autoPickFree: true,
+      autoCalc: false,
+      deepSearch: true,
+      ceOnly5: true,
+      classFilter: [],
+      traitFilter: [],
+      rarityFilter: [1, 2, 3, 4, 5],
+      ceSort: "bonus",
+    },
+    ownedCes: new Map(),
+    ownedSv: new Set(),
     allTitles: allTitles(),
-    locked: state.locked,
-    costumeOffTitles: currentCostumesOff(),
-    formSel: currentFormSel(),
+    locked: [],
+    costumeOffTitles: [],
+    formSel: new Map(),
   });
+}
+
+function applySlotConfig(slot: ConfigSlot): boolean {
+  const p = parseConfig(JSON.stringify(slot.config), availableCeIds(), allTitles());
+  if (!p) return false;
+  applyParsed(p);
+  return true;
+}
+
+function applyActiveSlotConfig(): boolean {
+  const slot = activeSlot();
+  return slot ? applySlotConfig(slot) : false;
+}
+
+/**
+ * 初始化多账号配置槽:
+ * 1) 读取已存的多槽配置;
+ * 2) 没有则把旧版单账号配置 (fgo-bond-config-v2) 迁移为「账号 1」;
+ * 3) 都没有则创建默认槽。
+ */
+function initSlotStore() {
+  try {
+    const raw = localStorage.getItem(SLOTS_KEY);
+    if (raw) {
+      const parsed = parseSlotStore(raw);
+      if (parsed) {
+        slotStore.v = parsed.v;
+        slotStore.activeId = parsed.activeId;
+        slotStore.slots = parsed.slots;
+        return;
+      }
+    }
+  } catch {
+    /* localStorage 不可用 — 走下面的默认创建 */
+  }
+
+  let legacyRaw: string | null = null;
+  try {
+    legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
+  } catch {
+    /* 忽略 */
+  }
+  let migrated = false;
+  if (legacyRaw) {
+    const p = parseConfig(legacyRaw, availableCeIds(), allTitles());
+    if (p) {
+      applyParsed(p);
+      migrated = true;
+    }
+  }
+  const id = newSlotId();
+  slotStore.slots = [{ id, name: "账号 1", config: snapshotConfig() }];
+  slotStore.activeId = id;
+  saveSlotStore();
+  if (migrated) {
+    try {
+      localStorage.removeItem(LEGACY_LS_KEY);
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+/** 分享链接的 cfg 参数已写入当前槽后清掉, 避免刷新时再次覆盖切换后的账号 */
+function clearUrlCfg() {
+  const url = new URL(location.href);
+  if (!url.searchParams.has("cfg")) return;
+  url.searchParams.delete("cfg");
+  history.replaceState(null, "", url.toString());
+}
+
+function configLink(): string {
+  const cfg = snapshotConfig();
   const url = new URL(location.href);
   url.searchParams.set("cfg", encodeConfig(JSON.stringify(cfg)));
   return url.toString();
 }
 
-let hintTimer: number | undefined;
-function hint(msg: string) {
-  const el = $<HTMLSpanElement>("configHint");
+const hintTimers = new Map<string, number>();
+function showHint(id: string, msg: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = msg;
-  window.clearTimeout(hintTimer);
-  hintTimer = window.setTimeout(() => (el.textContent = ""), 4000);
+  const prev = hintTimers.get(id);
+  if (prev) window.clearTimeout(prev);
+  hintTimers.set(
+    id,
+    window.setTimeout(() => {
+      el.textContent = "";
+      hintTimers.delete(id);
+    }, 4000),
+  );
+}
+function hint(msg: string) {
+  showHint("configHint", msg);
+}
+function slotHint(msg: string) {
+  showHint("slotHint", msg);
+}
+
+// ---- 多账号配置槽 UI ----
+
+function renderSlotTabs() {
+  const tabs = $<HTMLSpanElement>("slotTabs");
+  tabs.innerHTML = slotStore.slots
+    .map(
+      (s) =>
+        `<button type="button" class="trait-chip slot-chip ${s.id === slotStore.activeId ? "active" : ""}" data-slot-id="${escAttr(s.id)}" title="切换到账号配置「${escAttr(s.name)}」">${esc(s.name)}</button>`,
+    )
+    .join("");
+  $<HTMLButtonElement>("slotDelete").disabled = slotStore.slots.length <= 1;
+}
+
+/** 槽变化后刷新所有配置相关视图 (不负责应用配置/重算) */
+function refreshAfterSlotChange() {
+  renderSupportOptions();
+  renderClassChips();
+  renderTraitChips();
+  renderCeList();
+  renderServantList();
+  renderSlotTabs();
+}
+
+function switchSlot(id: string) {
+  if (!id || id === slotStore.activeId) return;
+  const next = slotStore.slots.find((s) => s.id === id);
+  if (!next) return;
+  persist(); // 先保存当前槽
+  if (!applySlotConfig(next)) {
+    slotHint("该账号配置无法读取，已取消切换");
+    return;
+  }
+  slotStore.activeId = id;
+  saveSlotStore();
+  refreshAfterSlotChange();
+  recalcNow();
+  clearUrlCfg();
+  slotHint(`已切换到「${next.name}」`);
+}
+
+function bindSlotButtons() {
+  $<HTMLSpanElement>("slotTabs").addEventListener("click", (e) => {
+    const chip = (e.target as HTMLElement).closest("button.slot-chip") as HTMLButtonElement | null;
+    if (!chip) return;
+    switchSlot(chip.dataset.slotId ?? "");
+  });
+
+  // 新建: 先保存当前槽, 再建一个默认空账号并切换过去
+  $<HTMLButtonElement>("slotNew").addEventListener("click", () => {
+    persist();
+    const slot: ConfigSlot = {
+      id: newSlotId(),
+      name: nextAccountName(),
+      config: defaultSlotConfig(),
+    };
+    slotStore.slots.push(slot);
+    slotStore.activeId = slot.id;
+    saveSlotStore();
+    applySlotConfig(slot);
+    refreshAfterSlotChange();
+    recalcNow();
+    clearUrlCfg();
+    slotHint(`已新建并切换到「${slot.name}」（从者/礼装均为空）`);
+  });
+
+  // 复制: 以当前槽的完整配置建一个副本并切换过去
+  $<HTMLButtonElement>("slotDup").addEventListener("click", () => {
+    persist();
+    const cur = activeSlot();
+    if (!cur) return;
+    const slot: ConfigSlot = {
+      id: newSlotId(),
+      name: uniqueSlotName(`${cur.name} 副本`),
+      config: snapshotConfig(),
+    };
+    slotStore.slots.push(slot);
+    slotStore.activeId = slot.id;
+    saveSlotStore();
+    renderSlotTabs();
+    slotHint(`已复制当前配置为「${slot.name}」并切换`);
+  });
+
+  $<HTMLButtonElement>("slotRename").addEventListener("click", () => {
+    const cur = activeSlot();
+    if (!cur) return;
+    const input = window.prompt("重命名当前账号配置槽：", cur.name);
+    if (input === null) return;
+    const name = input.trim().slice(0, 40);
+    if (!name) {
+      slotHint("名称不能为空");
+      return;
+    }
+    if (name === cur.name) return;
+    if (slotStore.slots.some((s) => s.id !== cur.id && s.name === name)) {
+      slotHint(`已存在同名账号配置槽「${name}」`);
+      return;
+    }
+    cur.name = name;
+    saveSlotStore();
+    renderSlotTabs();
+    slotHint(`已重命名为「${name}」`);
+  });
+
+  $<HTMLButtonElement>("slotDelete").addEventListener("click", () => {
+    if (slotStore.slots.length <= 1) {
+      slotHint("至少保留一个账号配置槽");
+      return;
+    }
+    const cur = activeSlot();
+    if (!cur) return;
+    if (
+      !window.confirm(
+        `确定删除账号配置槽「${cur.name}」？\n其中的持有/锁定/设置将一并删除，且无法恢复。`,
+      )
+    ) {
+      return;
+    }
+    const idx = slotStore.slots.findIndex((s) => s.id === cur.id);
+    slotStore.slots.splice(idx, 1);
+    const next = slotStore.slots[Math.min(idx, slotStore.slots.length - 1)];
+    slotStore.activeId = next.id;
+    saveSlotStore();
+    applySlotConfig(next);
+    refreshAfterSlotChange();
+    recalcNow();
+    clearUrlCfg();
+    slotHint(`已删除「${cur.name}」，当前账号「${next.name}」`);
+  });
 }
 
 function bindConfigButtons() {
@@ -516,15 +805,16 @@ function bindConfigButtons() {
     const link = configLink();
     try {
       await navigator.clipboard.writeText(link);
-      hint("配置链接已复制（含持有/锁定/设置），可直接发给他人或收藏");
+      hint(
+        `当前账号「${activeSlot()?.name ?? ""}」的配置链接已复制（含持有/锁定/设置），可直接发给他人或收藏`,
+      );
     } catch {
       window.prompt("复制配置链接:", link);
     }
   });
   $<HTMLButtonElement>("resetConfig").addEventListener("click", () => {
-    localStorage.removeItem(LS_KEY);
     state.ownedCes = new Map();
-    state.ownedSv = new Set(servantsByTitle.keys());
+    state.ownedSv = new Set();
     state.locked = [];
     state.formSel = new Map();
     state.extraTraits = new Map(
@@ -543,6 +833,7 @@ function bindConfigButtons() {
     state.classFilter = new Set();
     state.traitFilter = new Set();
     state.rarityFilter = new Set(["1", "2", "3", "4", "5"]);
+    state.ceSort = "bonus";
     const u = new URL(location.href);
     u.searchParams.delete("cfg");
     history.replaceState(null, "", u.toString());
@@ -553,27 +844,16 @@ function bindConfigButtons() {
     renderCeList();
     renderServantList();
     recalcNow();
-    hint("配置已重置为默认");
+    hint("当前账号配置已重置为默认（其他账号配置槽不受影响）");
   });
   // ---- 导出配置: 直接浏览器下载本地 JSON 文件 (下载目录由浏览器决定) ----
-  const cfgContent = () =>
-    JSON.stringify(
-      buildConfig({
-        settings: currentSettings(),
-        ownedCes: state.ownedCes,
-        ownedSv: state.ownedSv,
-        allTitles: allTitles(),
-        locked: state.locked,
-        costumeOffTitles: currentCostumesOff(),
-        formSel: currentFormSel(),
-      }),
-      null,
-      2,
-    );
+  const cfgContent = () => JSON.stringify(snapshotConfig(), null, 2);
   const defaultCfgName = () => {
     const d = new Date();
     const p = (n: number) => String(n).padStart(2, "0");
-    return `fgo-bond-config-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
+    const slotName =
+      (activeSlot()?.name ?? "账号").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 30) || "账号";
+    return `fgo-bond-config-${slotName}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
   };
   $<HTMLButtonElement>("exportConfig").addEventListener("click", () => {
     const blob = new Blob([cfgContent()], { type: "application/json" });
@@ -585,7 +865,7 @@ function bindConfigButtons() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    hint("配置已导出（浏览器下载），可在「导入配置」恢复");
+    hint(`当前账号「${activeSlot()?.name ?? ""}」的配置已导出（浏览器下载），可在「导入配置」恢复`);
   });
   const importBtn = $<HTMLButtonElement>("importConfig");
   const fileInput = $<HTMLInputElement>("importFile");
@@ -604,7 +884,8 @@ function bindConfigButtons() {
         renderCeList();
         renderServantList();
         recalcNow(); // 导入后强制计算
-        hint(`已从文件导入配置：${f.name}`);
+        clearUrlCfg();
+        hint(`已从文件导入配置到当前账号「${activeSlot()?.name ?? ""}」：${f.name}`);
       } catch {
         hint("导入失败：文件不是有效的配置 JSON（可先用「导出配置到文件」生成）");
       }
@@ -755,6 +1036,45 @@ function recalc() {
   }
 }
 
+const CE_SORT_OPTIONS: { value: CeSortMode; label: string }[] = [
+  { value: "bonus", label: "加成从高到低" },
+  { value: "cost", label: "Cost 从高到低" },
+  { value: "name", label: "名称" },
+];
+
+interface CeSortKey {
+  name: string;
+  bonus: number;
+  cost: number;
+}
+
+function compareCeSort(a: CeSortKey, b: CeSortKey, mode: CeSortMode): number {
+  const byName = a.name.localeCompare(b.name, "zh-Hans-CN");
+  if (mode === "name") return byName;
+  if (mode === "cost") return b.cost - a.cost || b.bonus - a.bonus || byName;
+  return b.bonus - a.bonus || b.cost - a.cost || byName;
+}
+
+function sortCesForDisplay(ces: CeItem[], mode: CeSortMode): CeItem[] {
+  return [...ces].sort((a, b) => compareCeSort(a, b, mode));
+}
+
+/** 按卡片上的 data-ce-* 重排已渲染的佩戴礼装, 并更新序号角标 (不重算方案) */
+function sortEquippedList(list: HTMLElement, mode: CeSortMode) {
+  const items = [...list.querySelectorAll<HTMLElement>(".eq-item")];
+  const key = (el: HTMLElement): CeSortKey => ({
+    name: el.dataset.ceName ?? "",
+    bonus: Number(el.dataset.ceBonus ?? 0),
+    cost: Number(el.dataset.ceCost ?? 0),
+  });
+  items.sort((a, b) => compareCeSort(key(a), key(b), mode));
+  for (const el of items) list.appendChild(el);
+  items.forEach((el, i) => {
+    const badge = el.querySelector<HTMLElement>(".eq-index");
+    if (badge) badge.textContent = String(i + 1);
+  });
+}
+
 function renderTeam(r: OptimizeResult): string {
   // 全队共享礼装 (带来源标签): 自己装备 + 助战 + 冠位
   const taggedCes: { ce: CeItem; tag: string }[] = [
@@ -813,14 +1133,34 @@ function renderTeam(r: OptimizeResult): string {
   teamHtml += [...front, ...back].join("");
 
   // 佩戴礼装 (自己, 单独列出, 可与上阵人数不同)
-  const ownCes = r.chosenCe
+  const ownCes = sortCesForDisplay(r.chosenCe, state.ceSort)
     .map(
       (c, i) =>
-        `<span class="eq-item"><img class="eq-thumb" src="data/ce-img/${encodeURIComponent(c.id)}.png" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${i + 1}. ${esc(c.name)} ${esc(c.label)} · cost ${c.cost === 0 ? "0（冠位从者）" : c.cost}</span></span>`,
+        `<div class="eq-item" data-ce-name="${escAttr(c.name)}" data-ce-bonus="${c.bonus}" data-ce-cost="${c.cost}">
+          <div class="eq-cover">
+            <img class="eq-img" src="data/ce-img/${encodeURIComponent(c.id)}.png" alt="${escAttr(c.name)}" loading="lazy" onerror="this.style.display='none'" />
+            <span class="eq-index">${i + 1}</span>
+          </div>
+          <div class="eq-name" title="${escAttr(c.name)}">${esc(c.name)}</div>
+          <div class="eq-label">${esc(c.label)}</div>
+          <div class="eq-cost">cost ${c.cost === 0 ? "0（冠位从者）" : c.cost}</div>
+        </div>`,
     )
     .join("");
+  const sortOptions = CE_SORT_OPTIONS.map(
+    (o) =>
+      `<option value="${o.value}" ${state.ceSort === o.value ? "selected" : ""}>${o.label}</option>`,
+  ).join("");
   const equippedHtml = ownCes
-    ? `<div class="equipped-ces"><div class="eq-title">佩戴礼装（自己 · ${r.chosenCe.length} 张）</div><div class="eq-list">${ownCes}</div></div>`
+    ? `<div class="equipped-ces">
+        <div class="eq-title">
+          <span>佩戴礼装（自己 · ${r.chosenCe.length} 张）</span>
+          <label class="eq-sort-label" title="调整佩戴礼装的显示顺序">排序
+            <select class="eq-sort">${sortOptions}</select>
+          </label>
+        </div>
+        <div class="eq-list">${ownCes}</div>
+      </div>`
     : "";
 
   return `
@@ -1096,6 +1436,22 @@ function bindEvents() {
     recalc();
   });
 
+  // 佩戴礼装排序: 只重排已渲染卡片并保存偏好, 不重算方案
+  $<HTMLDivElement>("result").addEventListener("change", (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.classList.contains("eq-sort")) return;
+    const mode = (t as HTMLSelectElement).value;
+    if (mode !== "bonus" && mode !== "cost" && mode !== "name") return;
+    state.ceSort = mode;
+    persist();
+    document
+      .querySelectorAll<HTMLSelectElement>("#result select.eq-sort")
+      .forEach((s) => (s.value = mode));
+    document
+      .querySelectorAll<HTMLElement>("#result .eq-list")
+      .forEach((list) => sortEquippedList(list, mode));
+  });
+
   // 方案卡: 快速反选从者 (从持有中移除, 之后组队不再选)
   $<HTMLDivElement>("result").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
@@ -1170,8 +1526,9 @@ async function main() {
     await loadData();
     renderSupportOptions();
     renderClassChips();
+    initSlotStore();
 
-    // 恢复配置: URL 参数优先 (分享链接), 其次 localStorage
+    // 恢复配置: URL 参数优先 (分享链接, 写入当前账号槽), 其次当前账号槽
     let applied = false;
     const urlCfg = new URLSearchParams(location.search).get("cfg");
     if (urlCfg) {
@@ -1180,19 +1537,22 @@ async function main() {
         if (p) {
           applyParsed(p);
           applied = true;
-          persist(); // 链接配置也存入本地, 之后刷新页面依然生效
+          persist(); // 链接配置写入当前账号槽, 之后刷新页面依然生效
+          clearUrlCfg(); // 避免刷新时再次覆盖切换后的其它账号
         }
       } catch {
         /* 无效链接忽略 */
       }
     }
-    if (!applied) applied = applySavedConfig();
+    if (!applied) applyActiveSlotConfig();
 
+    renderSlotTabs();
     renderTraitChips();
     renderCeList();
     renderServantList();
     bindEvents();
     bindRefreshButton();
+    bindSlotButtons();
     bindConfigButtons();
     void loadDataStatus();
     recalcNow();

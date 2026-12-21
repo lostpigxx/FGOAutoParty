@@ -19,6 +19,15 @@
     <section class="config">
       <div class="card">
         <h2>队伍设置</h2>
+        <div class="row slot-row">
+          <span class="slot-label">账号配置</span>
+          <span id="slotTabs" class="trait-chips"></span>
+          <button id="slotNew" class="mini" title="新建一个默认空账号配置槽并切换过去">新建</button>
+          <button id="slotDup" class="mini" title="复制当前账号的全部配置为一个新配置槽并切换过去">复制</button>
+          <button id="slotRename" class="mini" title="重命名当前账号配置槽">重命名</button>
+          <button id="slotDelete" class="mini" title="删除当前账号配置槽（至少保留一个）">删除</button>
+          <span id="slotHint" class="meta"></span>
+        </div>
         <div class="row calc-row">
           <button id="calcBtn" class="calc-main">⚡ 计算队伍</button>
           <label>自动计算
@@ -90,7 +99,8 @@
           <li>锁定从者 = 必须上阵（按锁定顺序排位），其余位置自动补最便宜的从者。</li>
           <li><strong>职阶 / 特性 / 稀有度筛选约束整个队伍</strong>：被筛掉的从者不会出现在推荐队伍中——<strong>锁定的从者同样受约束</strong>，不满足筛选时会被移出计算并在结果中提示（放宽筛选后自动恢复）。</li>
           <li>「一键更新数据」会重新抓取 Mooncell（约 2~3 分钟），结果保存在本地 <code>data/</code> 与 <code>public/data/</code>，之后无需再爬。</li>
-          <li>你的持有配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；「复制配置链接」可把当前配置打包成链接分享给他人或收藏。</li>
+          <li><strong>多账号配置槽</strong>：上方「账号配置」可新建 / 复制 / 重命名 / 删除多个配置槽，点击槽名即可切换账号。每个槽的持有礼装/从者、锁定、灵衣、战斗形象与全部设置彼此独立并自动保存；「重置配置」只重置当前槽，旧版单账号配置会自动迁移为「账号 1」。</li>
+          <li>你的配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；「复制配置链接」可把当前账号配置打包成链接分享给他人或收藏。</li>
         </ul>
       </details>
       </div>

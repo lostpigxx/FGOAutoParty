@@ -2,6 +2,9 @@
 // 持有配置 (礼装、从者、锁定、灵衣反选、设置) 可存 localStorage 或编码进 URL 分享
 // 注: v1 未发布, 不兼容旧配置; 有 schema 变化直接升 v
 
+/** 佩戴礼装列表排序方式 */
+export type CeSortMode = "bonus" | "cost" | "name";
+
 export interface PersistedConfig {
   v: 2;
   settings: {
@@ -24,6 +27,8 @@ export interface PersistedConfig {
     classFilter: string[];
     traitFilter: string[];
     rarityFilter: number[];
+    /** 佩戴礼装列表排序: bonus=加成优先 / cost=Cost 优先 / name=名称 */
+    ceSort: CeSortMode;
   };
   /** [礼装id, 是否满破]; 每张礼装至多 1 张 */
   ownedCes: Array<[string, boolean]>;
@@ -45,6 +50,55 @@ export interface ConfigInput {
   locked: string[];
   costumeOffTitles: string[];
   formSel?: Map<string, string>;
+}
+
+/** 一个账号配置槽: 名称 + 完整单账号配置 */
+export interface ConfigSlot {
+  id: string;
+  name: string;
+  config: PersistedConfig;
+}
+
+/** 多账号配置槽存储 (localStorage) */
+export interface SlotStore {
+  v: 1;
+  activeId: string;
+  slots: ConfigSlot[];
+}
+
+/**
+ * 解析多账号配置槽存储; 无效返回 null。
+ * 容错: 跳过缺少 id/name 或 config 不是 v2 的槽; id 重复时补后缀;
+ * 名称去空白并截断; activeId 指向不存在的槽时回退到第一个槽。
+ */
+export function parseSlotStore(json: string): SlotStore | null {
+  try {
+    const raw = JSON.parse(json) as Partial<SlotStore>;
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.slots)) return null;
+    const usedIds = new Set<string>();
+    const slots: ConfigSlot[] = [];
+    for (const s of raw.slots) {
+      if (!s || typeof s.id !== "string" || !s.id || typeof s.name !== "string") continue;
+      const cfg = s.config as PersistedConfig | undefined;
+      if (!cfg || typeof cfg !== "object" || cfg.v !== 2) continue;
+      let id = s.id;
+      if (usedIds.has(id)) {
+        let n = 2;
+        while (usedIds.has(`${id}-${n}`)) n++;
+        id = `${id}-${n}`;
+      }
+      usedIds.add(id);
+      const name = s.name.trim().slice(0, 40) || "未命名账号";
+      slots.push({ id, name, config: cfg });
+    }
+    if (slots.length === 0) return null;
+    const activeId = slots.some((s) => s.id === raw.activeId)
+      ? (raw.activeId as string)
+      : slots[0].id;
+    return { v: 1, activeId, slots };
+  } catch {
+    return null;
+  }
 }
 
 export function buildConfig(input: ConfigInput): PersistedConfig {
@@ -108,6 +162,7 @@ export function parseConfig(
             .map(Number)
             .filter((x) => Number.isFinite(x) && [1, 2, 3, 4, 5].includes(x))
         : [1, 2, 3, 4, 5],
+      ceSort: parseCeSort(raw.settings?.ceSort),
     };
 
     const ownedCeIds = new Map<string, boolean>();
@@ -144,6 +199,10 @@ function clampInt(v: unknown, min: number, max: number, def: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return def;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function parseCeSort(v: unknown): CeSortMode {
+  return v === "cost" || v === "name" ? v : "bonus";
 }
 
 // ---------------------------------------------------------------------------

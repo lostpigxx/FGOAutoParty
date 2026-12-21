@@ -4,6 +4,7 @@ import {
   decodeConfig,
   encodeConfig,
   parseConfig,
+  parseSlotStore,
   type ConfigInput,
 } from "./config";
 
@@ -24,6 +25,7 @@ function baseInput(): ConfigInput {
       classFilter: ["Berserker"],
       traitFilter: ["混沌且七骑士"],
       rarityFilter: [1, 2, 3, 4, 5],
+      ceSort: "cost",
     },
     ownedCes: new Map([
       ["2509", true],
@@ -47,6 +49,7 @@ describe("配置持久化", () => {
     expect(parsed.settings.supportMode).toBe("auto");
     expect(parsed.settings.classFilter).toEqual(["Berserker"]);
     expect(parsed.settings.traitFilter).toEqual(["混沌且七骑士"]);
+    expect(parsed.settings.ceSort).toBe("cost");
     expect(parsed.ownedCeIds.get("2509")).toBe(true);
     expect(parsed.ownedCeIds.get("2052")).toBe(false);
     expect(parsed.ownedSv).toEqual(new Set(["吉尔伽美什", "阿尔托莉雅", "玛修"]));
@@ -109,12 +112,22 @@ describe("配置持久化", () => {
     delete cfg.settings.classFilter;
     delete cfg.settings.traitFilter;
     delete cfg.settings.rarityFilter;
+    delete cfg.settings.ceSort;
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
     expect(parsed.settings.ceOnly5).toBe(true);
     expect(parsed.settings.maxCes).toBe(5);
     expect(parsed.settings.classFilter).toEqual([]);
     expect(parsed.settings.traitFilter).toEqual([]);
     expect(parsed.settings.rarityFilter).toEqual([1, 2, 3, 4, 5]);
+    expect(parsed.settings.ceSort).toBe("bonus");
+  });
+
+  it("礼装排序方式: 非法值回退 bonus", () => {
+    const input = baseInput();
+    const cfg = JSON.parse(JSON.stringify(buildConfig(input)));
+    cfg.settings.ceSort = "whatever";
+    const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
+    expect(parsed.settings.ceSort).toBe("bonus");
   });
 });
 
@@ -135,5 +148,72 @@ describe("URL 压缩", () => {
     const enc = encodeConfig(json);
     const urlen = encodeURIComponent(json);
     expect(enc.length).toBeLessThan(urlen.length);
+  });
+});
+
+describe("多账号配置槽存储", () => {
+  it("多槽 + activeId 往返一致", () => {
+    const a = buildConfig(baseInput());
+    const bInput = baseInput();
+    bInput.settings = { ...bInput.settings, costLimit: 100 };
+    const b = buildConfig(bInput);
+    const raw = JSON.stringify({
+      v: 1,
+      activeId: "slot-b",
+      slots: [
+        { id: "slot-a", name: "主账号", config: a },
+        { id: "slot-b", name: "小号", config: b },
+      ],
+    });
+    const parsed = parseSlotStore(raw)!;
+    expect(parsed.v).toBe(1);
+    expect(parsed.activeId).toBe("slot-b");
+    expect(parsed.slots.map((s) => s.name)).toEqual(["主账号", "小号"]);
+    expect(parsed.slots[1].config.settings.costLimit).toBe(100);
+    expect(parsed.slots[0].config.ownedCes).toEqual(a.ownedCes);
+  });
+
+  it("容错: 跳过无效槽 / 重复 id 补后缀 / activeId 回退首个 / 名称清洗", () => {
+    const cfg = buildConfig(baseInput());
+    const parsed = parseSlotStore(
+      JSON.stringify({
+        v: 1,
+        activeId: "missing",
+        slots: [
+          { id: "x", name: "  A  ", config: cfg },
+          { id: "x", name: "B", config: cfg },
+          { id: "bad-config", name: "C", config: { v: 3 } },
+          { id: "", name: "no id", config: cfg },
+          { id: "long", name: "n".repeat(80), config: cfg },
+          { id: "blank", name: "   ", config: cfg },
+        ],
+      }),
+    )!;
+    expect(parsed.slots.map((s) => s.id)).toEqual(["x", "x-2", "long", "blank"]);
+    expect(parsed.slots[0].name).toBe("A");
+    expect(parsed.slots[2].name.length).toBe(40);
+    expect(parsed.slots[3].name).toBe("未命名账号");
+    expect(parsed.activeId).toBe("x");
+  });
+
+  it("非法存储返回 null", () => {
+    expect(parseSlotStore("not json")).toBeNull();
+    expect(parseSlotStore(JSON.stringify({ v: 2, activeId: "", slots: [] }))).toBeNull();
+    expect(parseSlotStore(JSON.stringify({ v: 1, activeId: "", slots: [] }))).toBeNull();
+    expect(parseSlotStore(JSON.stringify({ v: 1, activeId: "" }))).toBeNull();
+  });
+
+  it("旧版单账号配置仍是合法 v2, 可迁移进配置槽", () => {
+    const legacy = JSON.parse(JSON.stringify(buildConfig(baseInput())));
+    const slots = parseSlotStore(
+      JSON.stringify({
+        v: 1,
+        activeId: "slot-1",
+        slots: [{ id: "slot-1", name: "账号 1", config: legacy }],
+      }),
+    )!;
+    expect(slots.slots).toHaveLength(1);
+    expect(slots.slots[0].config.v).toBe(2);
+    expect(slots.slots[0].config.settings.costLimit).toBe(113);
   });
 });
