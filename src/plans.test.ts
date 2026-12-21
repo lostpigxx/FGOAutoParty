@@ -1,4 +1,4 @@
-// 方案列表: cost最佳 已移除; 新增 锁定加成最佳
+// 方案列表: 智能方案 / 加成最佳 / 锁定加成最佳
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { toServantInfo, type ServantInfo } from "./data";
@@ -24,12 +24,6 @@ function input(locked: ServantInfo[], freePool: ServantInfo[], ceItems: CeItem[]
 }
 
 describe("方案列表调整", () => {
-  it("不再出现 cost最佳", () => {
-    const plans = optimizePlans(input([sv("阿尔托莉雅·潘德拉贡")], [sv("阿尔托莉雅·潘德拉贡〔Alter〕"), sv("阿尔托莉雅·潘德拉贡〔Lily〕"), sv("贝德维尔"), sv("高文"), sv("伊阿宋")], [mkCe(20, ["秩序·善"], "检查报告")]), true);
-    expect(plans.length).toBeGreaterThan(0);
-    expect(plans.some((r) => r.isCostMax)).toBe(false);
-  });
-
   it("有锁定时出现「锁定加成最佳」且锁定从者加成拉满", () => {
     // 合成场景: 锁定 L 只匹配 X, 4 名自由从者只匹配 Y;
     // 预算只够 1 张特性礼装 -> 智能选 Y(总加成高但 L 吃不到), 锁定方案应选 X 让 L 吃满

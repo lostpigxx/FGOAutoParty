@@ -75,12 +75,37 @@ export function servantPassesFilters(info: ServantInfo, f: ServantViewFilters): 
   return true;
 }
 
+interface TraitCaches {
+  traits: Map<string, boolean>;
+  anyForm: Map<string, boolean>;
+}
+// 优化器会在同一次搜索中反复用相同从者/特性做匹配; 缓存结果避免重复判断。
+// 只缓存查询结果, 不修改 ServantInfo; 从者快照对象稳定, UI 每次重建对象时缓存自动失效。
+const traitCaches = new WeakMap<ServantInfo, TraitCaches>();
+function traitCacheOf(s: ServantInfo): TraitCaches {
+  let c = traitCaches.get(s);
+  if (!c) {
+    c = { traits: new Map(), anyForm: new Map() };
+    traitCaches.set(s, c);
+  }
+  return c;
+}
+
 /**
  * 从者是否符合某个特性条件。
  * 部分特性是由 属性/性别/副属性/职阶 推导的复合特性;
  * 其余直接查特性列表 (含别名)。
  */
 export function servantMatchesTrait(s: ServantInfo, trait: string): boolean {
+  const cache = traitCacheOf(s).traits;
+  const cached = cache.get(trait);
+  if (cached !== undefined) return cached;
+  const result = servantMatchesTraitUncached(s, trait);
+  cache.set(trait, result);
+  return result;
+}
+
+function servantMatchesTraitUncached(s: ServantInfo, trait: string): boolean {
   switch (trait) {
     case "星":
       return s.subAttr === "星" || s.traits.includes("星");
@@ -122,30 +147,52 @@ export function matchCount(party: ServantInfo[], traits: string[]): number {
 // 战斗形象形态 (forms)
 // ---------------------------------------------------------------------------
 
-/** 该从者的全部形态快照; 无形态时 = [自身] */
+/** 该从者的全部形态快照; 无形态时 = [自身] (带缓存) */
+const snapshotCache = new WeakMap<ServantInfo, ServantInfo[]>();
 export function svSnapshots(info: ServantInfo): ServantInfo[] {
   if (!info.forms?.length) return [info];
-  return info.forms.map((f) => ({
-    ...info,
-    attr1: f.attr1,
-    attr2: f.attr2,
-    gender: f.gender,
-    subAttr: f.subAttr,
-    traits: [...f.traits],
-    extraTraits: [...info.extraTraits],
-    forms: undefined,
-  }));
+  let snaps = snapshotCache.get(info);
+  if (!snaps) {
+    snaps = info.forms.map((f) => ({
+      ...info,
+      attr1: f.attr1,
+      attr2: f.attr2,
+      gender: f.gender,
+      subAttr: f.subAttr,
+      traits: [...f.traits],
+      extraTraits: [...info.extraTraits],
+      forms: undefined,
+    }));
+    snapshotCache.set(info, snaps);
+  }
+  return snaps;
 }
 
 /** 特性是否命中该从者的「任意形态」(搜索/筛选/徽标用: 有形象能对上即可) */
 export function servantMatchesAnyForm(info: ServantInfo, trait: string): boolean {
-  return svSnapshots(info).some((s) => servantMatchesTrait(s, trait));
+  const cache = traitCacheOf(info).anyForm;
+  const cached = cache.get(trait);
+  if (cached !== undefined) return cached;
+  const result = info.forms?.length
+    ? svSnapshots(info).some((s) => servantMatchesTrait(s, trait))
+    : servantMatchesTrait(info, trait);
+  cache.set(trait, result);
+  return result;
 }
 
 /** 全队中「任一形态命中」该特性的人数 (搜索引导用) */
 export function matchCountAnyForm(party: ServantInfo[], traits: string[]): number {
   if (traits.length === 0) return party.length;
-  return party.filter((s) => traits.some((t) => servantMatchesAnyForm(s, t))).length;
+  let count = 0;
+  for (const s of party) {
+    for (const t of traits) {
+      if (servantMatchesAnyForm(s, t)) {
+        count += 1;
+        break;
+      }
+    }
+  }
+  return count;
 }
 
 /** 该从者相对给定礼装组 (party scope) 的最优形态加成 (auto 模式: 每从者独立取最优) */
@@ -273,20 +320,22 @@ export function toCeItems(owned: OwnedCeState[]): CeItem[] {
   const items: CeItem[] = [];
   for (const o of owned) {
     const cat = o.catalog;
-    const e = o.mlb ? cat.mlb : cat.normal;
+    // 持有即满破; 若数据缺失满破效果则回退普通效果
+    const isMlb = o.mlb && !!cat.mlb;
+    const e = isMlb ? cat.mlb : cat.normal;
     if (!e) continue;
     // 所有羁绊加成均对全队生效; 助战类礼装(午茶)装在自己槽位时用普通数值(对全队)
     const scope: BondScope = e.scope === "support" ? "party" : e.scope;
     items.push({
-      key: `${cat.id}#${o.mlb ? "mlb" : "n"}`,
+      key: `${cat.id}#${isMlb ? "mlb" : "n"}`,
       id: cat.id,
       name: cat.name,
-      isMlb: o.mlb,
+      isMlb,
       cost: cat.cost,
       bonus: e.bonus,
       scope,
       traits: cat.traits,
-      label: itemLabel(scope, e.bonus, o.mlb),
+      label: itemLabel(scope, e.bonus, isMlb),
     });
   }
   return items;
@@ -338,5 +387,6 @@ export function ownEquipBonus(cat: BondCeCatalog): number {
  * 5%/10%/15%/20% 均保留。
  */
 export function ownEquipUsable(cat: BondCeCatalog): boolean {
-  return ownEquipBonus(cat) >= 5;
+  // 计算只考虑 5★ 羁绊礼装 (4★ 已全部移除)
+  return cat.rarity === 5 && ownEquipBonus(cat) >= 5;
 }

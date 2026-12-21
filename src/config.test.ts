@@ -4,6 +4,7 @@ import {
   decodeConfig,
   encodeConfig,
   parseConfig,
+  parseSlotIndex,
   parseSlotStore,
   type ConfigInput,
 } from "./config";
@@ -21,7 +22,6 @@ function baseInput(): ConfigInput {
       autoPickFree: true,
       autoCalc: true,
       deepSearch: true,
-      ceOnly5: true,
       classFilter: ["Berserker"],
       traitFilter: ["混沌且七骑士"],
       rarityFilter: [1, 2, 3, 4, 5],
@@ -105,16 +105,16 @@ describe("配置持久化", () => {
     expect(parsed.settings.rarityFilter).toEqual([1, 3]);
   });
 
-  it("缺字段时取默认: 筛选空/稀有度全选/ceOnly5", () => {
+  it("缺字段时取默认: 筛选空/稀有度全选", () => {
     const input = baseInput();
     const cfg = JSON.parse(JSON.stringify(buildConfig(input)));
-    delete cfg.settings.ceOnly5;
     delete cfg.settings.classFilter;
     delete cfg.settings.traitFilter;
     delete cfg.settings.rarityFilter;
     delete cfg.settings.ceSort;
+    delete cfg.settings.autoCalc;
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
-    expect(parsed.settings.ceOnly5).toBe(true);
+    expect(parsed.settings.autoCalc).toBe(true);
     expect(parsed.settings.maxCes).toBe(5);
     expect(parsed.settings.classFilter).toEqual([]);
     expect(parsed.settings.traitFilter).toEqual([]);
@@ -132,22 +132,33 @@ describe("配置持久化", () => {
 });
 
 describe("URL 压缩", () => {
-  it("中文 JSON 压缩往返一致", () => {
+  it("中文 JSON 压缩往返一致", async () => {
     const input = baseInput();
     const json = JSON.stringify(buildConfig(input));
-    const enc = encodeConfig(json);
+    const enc = await encodeConfig(json);
     expect(enc).not.toContain("+");
     expect(enc).not.toContain("/");
     expect(enc).not.toContain("=");
-    expect(decodeConfig(enc)).toBe(json);
+    expect(enc.startsWith("z1.")).toBe(true);
+    expect(await decodeConfig(enc)).toBe(json);
   });
 
-  it("压缩后比 URL-encode 更短", () => {
+  it("压缩后比 URL-encode 更短", async () => {
     const input = baseInput();
     const json = JSON.stringify(buildConfig(input));
-    const enc = encodeConfig(json);
+    const enc = await encodeConfig(json);
     const urlen = encodeURIComponent(json);
     expect(enc.length).toBeLessThan(urlen.length);
+  });
+
+  it("旧版 base64url 链接仍可解码", async () => {
+    const input = baseInput();
+    const json = JSON.stringify(buildConfig(input));
+    const bytes = new TextEncoder().encode(json);
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    const legacy = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    expect(await decodeConfig(legacy)).toBe(json);
   });
 });
 
@@ -215,5 +226,41 @@ describe("多账号配置槽存储", () => {
     expect(slots.slots).toHaveLength(1);
     expect(slots.slots[0].config.v).toBe(2);
     expect(slots.slots[0].config.settings.costLimit).toBe(113);
+  });
+});
+
+describe("配置槽索引 (v2 分槽存储)", () => {
+  it("解析并清洗: 跳过空/重复 id, 名称截断, activeId 回退首个", () => {
+    const parsed = parseSlotIndex(
+      JSON.stringify({
+        v: 2,
+        activeId: "missing",
+        slots: [
+          { id: "a", name: " 主账号 " },
+          { id: "a", name: "duplicate" },
+          { id: "", name: "empty" },
+          { id: "b", name: "n".repeat(80) },
+          { id: "c", name: "" },
+          { id: "d" },
+        ],
+      }),
+    )!;
+    expect(parsed.v).toBe(2);
+    expect(parsed.activeId).toBe("a");
+    expect(parsed.slots.map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
+    expect(parsed.slots[0].name).toBe("主账号");
+    expect(parsed.slots[1].name.length).toBe(40);
+    expect(parsed.slots[2].name).toBe("未命名账号");
+    expect(parsed.slots[3].name).toBe("未命名账号");
+  });
+
+  it("保留有效 activeId 并忽略非 v2 数据", () => {
+    const parsed = parseSlotIndex(
+      JSON.stringify({ v: 2, activeId: "b", slots: [{ id: "a", name: "A" }, { id: "b", name: "B" }] }),
+    )!;
+    expect(parsed.activeId).toBe("b");
+    expect(parseSlotIndex("not json")).toBeNull();
+    expect(parseSlotIndex(JSON.stringify({ v: 1, slots: [] }))).toBeNull();
+    expect(parseSlotIndex(JSON.stringify({ v: 2, slots: [] }))).toBeNull();
   });
 });

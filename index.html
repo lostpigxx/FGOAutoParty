@@ -28,10 +28,14 @@
           <button id="slotDelete" class="mini" title="删除当前账号配置槽（至少保留一个）">删除</button>
           <span id="slotHint" class="meta"></span>
         </div>
+        <div id="storageWarning" class="storage-warning" role="alert" hidden>
+          <span id="storageWarningText"></span>
+          <button id="storageWarningClose" class="mini" type="button" title="关闭提示">×</button>
+        </div>
         <div class="row calc-row">
           <button id="calcBtn" class="calc-main">⚡ 计算队伍</button>
           <label>自动计算
-            <input type="checkbox" id="autoCalc" />
+            <input type="checkbox" id="autoCalc" checked />
           </label>
           <span id="calcHint" class="meta"></span>
         </div>
@@ -81,8 +85,11 @@
       <div class="row">
         <button id="copyConfig">复制配置链接</button>
         <button id="exportConfig" title="把当前持有/锁定/筛选等全部配置导出为 JSON 文件（浏览器下载，可用「导入配置」恢复）">导出配置</button>
-        <button id="importConfig" title="从本地 JSON 文件恢复配置（会覆盖当前设置）">导入配置</button>
+        <button id="importConfig" title="导入单账号 JSON 配置（可选择新建账号槽或覆盖当前账号）">导入配置</button>
+        <button id="exportAllConfig" title="把全部账号配置槽导出为一个 JSON 备份文件">导出全部账号</button>
+        <button id="importAllConfig" title="从全部账号备份 JSON 追加导入账号配置槽（不会覆盖现有账号）">导入全部账号</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden />
+        <input type="file" id="importAllFile" accept=".json,application/json" hidden />
         <button id="resetConfig">重置配置</button>
         <span id="configHint" class="meta"></span>
       </div>
@@ -90,7 +97,7 @@
         <summary>使用说明</summary>
         <ul>
           <li>从者默认<strong>全不选</strong>，请勾选你<strong>拥有</strong>的从者；可用「全选 / 清空」按钮（作用于当前筛选结果），或先按职阶/特性筛选再勾选。</li>
-          <li>勾选你<strong>拥有</strong>的羁绊礼装（默认只看 5★ 加成礼装，可取消勾选查看全部；每张礼装至多 1 张，勾选即视为<strong>满破</strong>）。</li>
+          <li>勾选你<strong>拥有</strong>的 5★ 羁绊礼装（4★ 礼装已全部移除；每张礼装至多 1 张，勾选即视为<strong>满破</strong>）。</li>
           <li>「特性」类礼装（如 迦勒底之人）给<strong>全队符合该特性</strong>的从者加羁绊，因此带上更多符合特性的从者收益更高。</li>
           <li>「助战礼装」指好友放在助战位、你能借到的礼装；下拉仅列出 <strong>5★ 满破</strong> 的加成礼装（含满破午茶 +15%、满破午餐时光 +10% 与各特性礼装）。好友助战的从者与礼装 <strong>不计入你的 Cost 上限</strong>。</li>
           <li>「冠位助战礼装」是第二助战位（冠位战可带两名助战），默认<strong>无</strong>；设置为「自动选最优」时优化器会额外选一张加成最高的助战礼装叠加。</li>
@@ -100,18 +107,18 @@
           <li><strong>职阶 / 特性 / 稀有度筛选约束整个队伍</strong>：被筛掉的从者不会出现在推荐队伍中——<strong>锁定的从者同样受约束</strong>，不满足筛选时会被移出计算并在结果中提示（放宽筛选后自动恢复）。</li>
           <li>「一键更新数据」会重新抓取 Mooncell（约 2~3 分钟），结果保存在本地 <code>data/</code> 与 <code>public/data/</code>，之后无需再爬。</li>
           <li><strong>多账号配置槽</strong>：上方「账号配置」可新建 / 复制 / 重命名 / 删除多个配置槽，点击槽名即可切换账号。每个槽的持有礼装/从者、锁定、灵衣、战斗形象与全部设置彼此独立并自动保存；「重置配置」只重置当前槽，旧版单账号配置会自动迁移为「账号 1」。</li>
+          <li><strong>多标签页</strong>：每个账号配置槽单独存储，不同标签页可以查看不同账号，修改会自动同步；每个标签页记住自己的当前账号（刷新不丢）。</li>
+          <li><strong>备份与分享</strong>：「导出全部账号 / 导入全部账号」可备份全部配置槽（导入为追加，不覆盖现有账号）；打开分享链接或导入单账号文件时，可选择「新建账号槽（推荐）」或「覆盖当前账号」。导入/分享不会再直接覆盖当前账号。</li>
+          <li><strong>礼装卡面</strong>：已转换为 WebP 缩小体积；礼装列表/结果中优先加载 WebP，未转换的新图会自动回退 PNG。</li>
           <li>你的配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；「复制配置链接」可把当前账号配置打包成链接分享给他人或收藏。</li>
         </ul>
       </details>
       </div>
 
       <div class="card">
-        <h2>已持有羁绊礼装
-          <label class="meta" title="默认只看 5★ 加成礼装（英灵逢魔/英灵极点等 4★ 可取消勾选后查看）">
-            <input type="checkbox" id="ceOnly5" checked /> 只看5★
-          </label>
-          <button id="ceSelectAll" class="mini">全选</button>
-          <button id="ceSelectNone" class="mini">清空</button>
+        <h2>已持有羁绊礼装（5★）
+          <button id="ceSelectAll" class="mini" title="勾选当前列表中的所有 5★ 礼装">全选</button>
+          <button id="ceSelectNone" class="mini" title="取消当前列表中的所有 5★ 礼装勾选">清空</button>
         </h2>
         <div id="ceList"></div>
       </div>
@@ -132,6 +139,7 @@
             <label><input type="checkbox" class="rarityFilter" value="2" checked />2★</label>
             <label><input type="checkbox" class="rarityFilter" value="1" checked />1★</label>
           </span>
+          <span class="meta" title="取消全部稀有度勾选会视为不限制稀有度">（全不选 = 不限）</span>
         </div>
         <div class="row">
           <label>职阶</label>
@@ -155,6 +163,18 @@
   </main>
 
   <footer>数据抓取自 Mooncell（fgo.wiki），仅供个人研究使用。</footer>
+
+  <div id="choiceModal" class="modal-mask" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="choiceTitle">
+      <h3 id="choiceTitle"></h3>
+      <p id="choiceText" class="meta choice-text"></p>
+      <div class="modal-actions choice-actions">
+        <button id="choiceA" type="button"></button>
+        <button id="choiceB" type="button"></button>
+        <button id="choiceCancel" type="button">取消</button>
+      </div>
+    </div>
+  </div>
 
   <div id="artModal" class="modal-mask" hidden>
     <div class="modal art-modal">

@@ -2,6 +2,11 @@
 node_modules/
 .npm-cache/
 dist/
+test-results/
+playwright-report/
+blob-report/
+__pycache__/
+*.pyc
 
 # 爬虫原始抓取数据 (体积大, 可再生; data/*.json 解析结果保留)
 data/raw_*.json

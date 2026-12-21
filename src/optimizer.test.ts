@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { knapsack, knapsackTopK, optimize, optimizeCostMax, optimizePlans, optimizeTopN, type CeItem, type OptimizeInput } from "./optimizer";
+import { knapsack, knapsackTopK, optimize, optimizePlans, optimizeTopN, type CeItem, type OptimizeInput } from "./optimizer";
 import { servantMatchesTrait, servantPassesFilters, type ServantInfo } from "./data";
 
 function svInfo(name: string, over: Partial<ServantInfo> = {}): ServantInfo {
@@ -75,6 +75,32 @@ describe("特性匹配", () => {
 });
 
 describe("背包算法", () => {
+  it("同 cost 剪枝后仍与穷举结果一致", () => {
+    const items = Array.from({ length: 16 }, (_, i) => ({
+      cost: [9, 12, 15][i % 3],
+      value: ((i * 37) % 53) + 1,
+      name: `I${i}`,
+    }));
+    const budget = 30;
+    const maxCount = 3;
+    let bruteBest = 0;
+    for (let mask = 0; mask < (1 << items.length); mask++) {
+      let count = 0;
+      let cost = 0;
+      let value = 0;
+      for (let i = 0; i < items.length; i++) {
+        if ((mask >> i) & 1) {
+          count++;
+          cost += items[i].cost;
+          value += items[i].value;
+        }
+      }
+      if (count <= maxCount && cost <= budget && value > bruteBest) bruteBest = value;
+    }
+    const r = knapsack(items, budget, maxCount);
+    expect(r.totalValue).toBe(bruteBest);
+  });
+
   it("相同 cost 不同 value 的 item 不会重复选取 (状态覆盖回归)", () => {
     const items = [
       { cost: 9, value: 20, name: "A" },
@@ -240,28 +266,6 @@ describe("优化器基础", () => {
   });
 
 
-
-  it("cost最佳: 尽可能用满 Cost 上限", () => {
-    const pool = [
-      svInfo("高星A", { cost: 16 }),
-      svInfo("高星B", { cost: 16 }),
-      svInfo("高星C", { cost: 16 }),
-      svInfo("低星A", { cost: 3 }),
-      svInfo("低星B", { cost: 3 }),
-      svInfo("低星C", { cost: 3 }),
-    ];
-    const ceItems = [
-      ce({ key: "a", name: "A", cost: 12, bonus: 5, scope: "self" }),
-      ce({ key: "b", name: "B", cost: 12, bonus: 5, scope: "self" }),
-    ];
-    const r = optimizeCostMax(
-      baseInput({ costLimit: 60, ownSlots: 3, freePool: pool, ceItems, maxCes: 5 }),
-    );
-    expect(r.feasible).toBe(true);
-    expect(r.isCostMax).toBe(true);
-    // 3 个自由位: 3 高星(48) + 1 礼装(12) = 60 用满
-    expect(r.totalCost).toBe(60);
-  });
 
   it("optimizePlans: 结果按(加成, cost)降序且非空", () => {
     const pool = [

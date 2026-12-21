@@ -530,11 +530,11 @@ def parse_servant_forms(wikitext, blocks):
 # ---------------------------------------------------------------------------
 # 礼装卡面图下载
 #   列表会展示的羁绊礼装 (自己佩戴最高加成 ≥5%) 下载卡面原图 (512px) 到
-#   data/ce-img/{礼装id}.png, 并同步 public/data/ce-img/ 与 dist/data/ce-img/。
+#   data/ce-img/{礼装id}.webp (无 Pillow 时为 .png), 并同步 public/data/ce-img/ 与 dist/data/ce-img/。
 # ---------------------------------------------------------------------------
 
 def _own_max_bonus(ce):
-    """与前端 ownEquipUsable 对齐: 自己佩戴(普通/满破)最高加成 >= 5 才需要图"""
+    """与前端 ownEquipUsable 对齐: 仅 5★ 且自己佩戴(普通/满破)最高加成 >= 5 才需要图"""
     vals = []
     for e in ce.get("bond", []):
         try:
@@ -544,10 +544,41 @@ def _own_max_bonus(ce):
     return max(vals) if vals else 0
 
 
+def _save_ce_art_file(data, out_dir, cid):
+    """保存礼装卡面: 有 Pillow 时转为 WebP (体积约降至 1/7), 否则回退 PNG。
+    同一 id 只保留一种格式, 避免旧格式覆盖新图。"""
+    base = os.path.join(out_dir, f"{cid}")
+    try:
+        from PIL import Image  # type: ignore
+    except ImportError:
+        Image = None
+    except Exception:
+        Image = None
+    if Image is not None:
+        try:
+            import io
+            with Image.open(io.BytesIO(data)) as im:
+                rgb = im.convert("RGB")
+                if rgb.width > 512:
+                    rgb = rgb.resize((512, round(rgb.height * 512 / rgb.width)), Image.LANCZOS)
+                rgb.save(base + ".webp", "WEBP", quality=82, method=6)
+            if os.path.exists(base + ".png"):
+                os.remove(base + ".png")
+            return base + ".webp"
+        except Exception:
+            pass
+    with open(base + ".png", "wb") as f:
+        f.write(data)
+    if os.path.exists(base + ".webp"):
+        os.remove(base + ".webp")
+    return base + ".png"
+
+
 def download_ce_art(ces, raw, out_dir, copy_dirs=()):
-    """下载礼装卡面; 返回 (成功数, 缺失列表)。out_dir 已存在时逐张更新。"""
+    """下载礼装卡面; 返回 (成功数, 缺失列表)。out_dir 已存在时逐张更新。
+    优先保存 WebP (需要 Pillow), 未安装 Pillow 时保存 PNG; 前端两种格式都支持。"""
     import time
-    want = [c for c in ces if _own_max_bonus(c) >= 5 and c.get("id")]
+    want = [c for c in ces if c.get("rarity") == 5 and _own_max_bonus(c) >= 5 and c.get("id")]
     # 页面 -> 礼装id 映射 (标题可能与中文名不同, 如 流转的剑圣 页为 流转の剣聖)
     id_page = {}
     for rt2, wt2 in raw.items():
@@ -627,13 +658,11 @@ def download_ce_art(ces, raw, out_dir, copy_dirs=()):
         if not url:
             missing.append(c.get("name", cid))
             continue
-        dest = os.path.join(out_dir, f"{cid}.png")
         try:
             req = urllib.request.Request(url, headers=HEADERS)
             with urllib.request.urlopen(req, timeout=60) as r:
                 data = r.read()
-            with open(dest, "wb") as f:
-                f.write(data)
+            _save_ce_art_file(data, out_dir, cid)
             ok += 1
         except Exception as e:  # noqa: BLE001
             missing.append(f"{c.get('name')}: {e}")
@@ -642,6 +671,15 @@ def download_ce_art(ces, raw, out_dir, copy_dirs=()):
     for d in copy_dirs:
         os.makedirs(d, exist_ok=True)
         shutil.copytree(out_dir, d, dirs_exist_ok=True)
+        # 清理同样 id 的旧格式文件 (webp / png 二选一)
+        for f in os.listdir(out_dir):
+            stem, ext = os.path.splitext(f)
+            if ext.lower() not in (".png", ".webp"):
+                continue
+            other = ".png" if ext.lower() == ".webp" else ".webp"
+            op = os.path.join(d, stem + other)
+            if os.path.exists(op):
+                os.remove(op)
     return ok, missing
 
 

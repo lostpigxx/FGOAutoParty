@@ -21,8 +21,6 @@ export interface PersistedConfig {
     autoCalc: boolean;
     /** 深度搜索: 多起点收敛逃逸局部最优 (多职介池更优但更慢; false=单起点快速模式) */
     deepSearch: boolean;
-    /** 礼装列表默认只看 5★ 加成礼装 */
-    ceOnly5: boolean;
     /** 记住筛选选择 (刷新后恢复); 空数组 = 不限制 */
     classFilter: string[];
     traitFilter: string[];
@@ -64,6 +62,43 @@ export interface SlotStore {
   v: 1;
   activeId: string;
   slots: ConfigSlot[];
+}
+
+/** v2 配置槽索引 (配置本体按槽分键存储) */
+export interface SlotIndexEntry {
+  id: string;
+  name: string;
+}
+
+export interface SlotIndex {
+  v: 2;
+  /** 最近一次切换的账号 (新标签页默认打开); 每个标签页可在 sessionStorage 中记住自己的活动槽 */
+  activeId: string;
+  slots: SlotIndexEntry[];
+}
+
+/** 解析配置槽索引; 无效返回 null; 重复 id 跳过, activeId 不存在时回退到首个槽 */
+export function parseSlotIndex(json: string): SlotIndex | null {
+  try {
+    const raw = JSON.parse(json) as Partial<SlotIndex>;
+    if (!raw || raw.v !== 2 || !Array.isArray(raw.slots)) return null;
+    const usedIds = new Set<string>();
+    const slots: SlotIndexEntry[] = [];
+    for (const s of raw.slots) {
+      if (!s || typeof s.id !== "string" || !s.id || usedIds.has(s.id)) continue;
+      usedIds.add(s.id);
+      const name =
+        typeof s.name === "string" ? s.name.trim().slice(0, 40) || "未命名账号" : "未命名账号";
+      slots.push({ id: s.id, name });
+    }
+    if (slots.length === 0) return null;
+    const activeId = slots.some((s) => s.id === raw.activeId)
+      ? (raw.activeId as string)
+      : slots[0].id;
+    return { v: 2, activeId, slots };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -148,9 +183,8 @@ export function parseConfig(
       supportMode: typeof raw.settings?.supportMode === "string" ? raw.settings.supportMode : "auto",
       supportMode2: typeof raw.settings?.supportMode2 === "string" ? raw.settings.supportMode2 : "none",
       autoPickFree: raw.settings?.autoPickFree !== false,
-      autoCalc: raw.settings?.autoCalc === true,
+      autoCalc: raw.settings?.autoCalc !== false,
       deepSearch: raw.settings?.deepSearch !== false,
-      ceOnly5: raw.settings?.ceOnly5 !== false,
       classFilter: Array.isArray(raw.settings?.classFilter)
         ? raw.settings.classFilter.filter((x) => typeof x === "string")
         : [],
@@ -206,20 +240,49 @@ function parseCeSort(v: unknown): CeSortMode {
 }
 
 // ---------------------------------------------------------------------------
-// URL 压缩: UTF-8 -> base64url (无 = 填充, 无 +/ 字符, 可直接放 query)
+// URL 压缩: deflate + base64url (无 = 填充, 无 +/ 字符, 可直接放 query)
+// 旧链接的 base64url 格式仍可解析
 // ---------------------------------------------------------------------------
 
-export function encodeConfig(json: string): string {
-  const bytes = new TextEncoder().encode(json);
+const URL_COMPRESSED_PREFIX = "z1.";
+
+function base64UrlEncode(bytes: Uint8Array): string {
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function decodeConfig(s: string): string {
+function base64UrlDecode(s: string): Uint8Array {
   const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4);
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+async function transformBytes(
+  bytes: Uint8Array,
+  streamCtor: typeof CompressionStream | typeof DecompressionStream,
+): Promise<Uint8Array> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const stream = new Blob([copy.buffer]).stream().pipeThrough(new streamCtor("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** 新格式: z1.<deflate+base64url>; 浏览器不支持压缩时回退旧格式 base64url */
+export async function encodeConfig(json: string): Promise<string> {
+  const bytes = new TextEncoder().encode(json);
+  if (typeof CompressionStream === "undefined") return base64UrlEncode(bytes);
+  return URL_COMPRESSED_PREFIX + base64UrlEncode(await transformBytes(bytes, CompressionStream));
+}
+
+/** 兼容旧版 base64url 链接 */
+export async function decodeConfig(s: string): Promise<string> {
+  if (s.startsWith(URL_COMPRESSED_PREFIX)) {
+    if (typeof DecompressionStream === "undefined") throw new Error("当前浏览器不支持解压配置链接");
+    const packed = base64UrlDecode(s.slice(URL_COMPRESSED_PREFIX.length));
+    return new TextDecoder().decode(await transformBytes(packed, DecompressionStream));
+  }
+  return new TextDecoder().decode(base64UrlDecode(s));
 }

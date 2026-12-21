@@ -6,7 +6,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { exec } from "node:child_process";
 import { dataStatus, refreshData } from "./server/refresh.mjs";
-import { saveConfigFile } from "./server/config-save.mjs";
 
 function openBrowser(url) {
   const cmd =
@@ -29,6 +28,9 @@ const MIME = {
   ".json": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
 };
@@ -50,28 +52,18 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, await dataStatus(root));
     return;
   }
-  if (url.pathname === "/api/config/save" && req.method === "POST") {
-    let raw = "";
-    let tooBig = false;
-    for await (const chunk of req) {
-      raw += chunk;
-      if (raw.length > 2_000_000) {
-        tooBig = true;
-        break;
-      }
-    }
-    if (tooBig) {
-      sendJson(res, { ok: false, error: "配置内容过大" }, 413);
-      return;
-    }
-    sendJson(res, await saveConfigFile(root, raw));
+  // 静态文件 (防目录穿越)
+  let p;
+  try {
+    p = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
+  } catch {
+    res.statusCode = 400;
+    res.end("bad request");
     return;
   }
-
-  // 静态文件 (防目录穿越)
-  let p = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
   const file = path.normalize(path.join(dist, p));
-  if (!file.startsWith(dist)) {
+  const rel = path.relative(dist, file);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
     res.statusCode = 403;
     res.end("forbidden");
     return;

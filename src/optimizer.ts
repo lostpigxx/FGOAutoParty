@@ -66,8 +66,6 @@ export interface SlotInfo {
 export interface OptimizeResult {
   feasible: boolean;
   error?: string;
-  /** 是否为「cost最佳」方案 (尽可能用满 Cost 上限) */
-  isCostMax?: boolean;
   /** 是否为「锁定加成最佳」方案 (目标=锁定从者加成最高) */
   isLockedMax?: boolean;
   /** 上阵人数 */
@@ -115,57 +113,90 @@ function infeasible(error: string, input: OptimizeInput): OptimizeResult {
   };
 }
 
-interface KnapState {
-  value: number;
-  chosen: number[]; // 已选 item 下标
-}
-
 /**
  * 0/1 背包 (cost × 张数), 返回选中的 item 列表。
- * 注意: 不能只用 choice 指针回溯 (中间状态会被后续 item 覆盖导致重复选取),
- * 因此在每个状态内直接保存已选集合。
+ * 值表用一维数组, 选择记录为不可变链表节点池 (回溯链不会被后续状态覆盖),
+ * 避免每个 DP 状态内复制 chosen 数组。
  */
 export function knapsack<T extends { cost: number; value: number }>(
   items: T[],
   budget: number,
   maxCount: number,
 ): { chosen: T[]; totalCost: number; totalValue: number } {
-  const dp: KnapState[][] = [];
-  for (let c = 0; c <= budget; c++) {
-    dp.push(
-      Array.from({ length: maxCount + 1 }, () => ({ value: -1, chosen: [] as number[] })),
-    );
+  // 精确剪枝: 同一 cost 的物品至多选 maxCount 个, 只需保留每个 cost 下 value 最高的 maxCount 个。
+  // (并列时保留原始顺序靠前的，与原 DP 的严格 > 更新行为一致)
+  let work = items;
+  if (items.length > maxCount) {
+    const groups = new Map<number, number[]>();
+    for (let i = 0; i < items.length; i++) {
+      const cost = items[i].cost;
+      const g = groups.get(cost);
+      if (g) g.push(i);
+      else groups.set(cost, [i]);
+    }
+    const keep = new Uint8Array(items.length);
+    for (const g of groups.values()) {
+      if (g.length <= maxCount) {
+        for (const i of g) keep[i] = 1;
+      } else {
+        const sorted = [...g].sort(
+          (a, b) => items[b].value - items[a].value || a - b,
+        );
+        for (const i of sorted.slice(0, maxCount)) keep[i] = 1;
+      }
+    }
+    work = items.filter((_, i) => keep[i] === 1);
   }
-  dp[0][0] = { value: 0, chosen: [] };
 
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
+  const width = maxCount + 1;
+  const size = (budget + 1) * width;
+  const dp = new Float64Array(size).fill(-1);
+  const stateNode = new Int32Array(size).fill(-1);
+  const nodeItem: number[] = [];
+  const nodePrev: number[] = [];
+  dp[0] = 0;
+
+  for (let i = 0; i < work.length; i++) {
+    const it = work[i];
     for (let c = budget; c >= it.cost; c--) {
+      const base = c * width;
+      const prevBase = (c - it.cost) * width;
       for (let k = maxCount; k >= 1; k--) {
-        const prev = dp[c - it.cost][k - 1];
-        if (prev.value >= 0 && prev.value + it.value > dp[c][k].value) {
-          dp[c][k] = { value: prev.value + it.value, chosen: [...prev.chosen, i] };
+        const prevIdx = prevBase + k - 1;
+        const prevValue = dp[prevIdx];
+        if (prevValue < 0) continue;
+        const nextValue = prevValue + it.value;
+        const idx = base + k;
+        if (nextValue > dp[idx]) {
+          dp[idx] = nextValue;
+          nodeItem.push(i);
+          nodePrev.push(stateNode[prevIdx]);
+          stateNode[idx] = nodeItem.length - 1;
         }
       }
     }
   }
 
-  let bestC = 0;
-  let bestK = 0;
+  let bestIdx = 0;
   let bestV = -1;
-  for (let c = 0; c <= budget; c++) {
-    for (let k = 0; k <= maxCount; k++) {
-      if (dp[c][k].value > bestV) {
-        bestV = dp[c][k].value;
-        bestC = c;
-        bestK = k;
-      }
+  for (let idx = 0; idx < size; idx++) {
+    if (dp[idx] > bestV) {
+      bestV = dp[idx];
+      bestIdx = idx;
     }
   }
 
+  const chosenIndices: number[] = [];
+  let node = stateNode[bestIdx];
+  while (node !== -1) {
+    chosenIndices.push(nodeItem[node]);
+    node = nodePrev[node];
+  }
+  chosenIndices.reverse();
+
   return {
-    chosen: dp[bestC][bestK].chosen.map((i) => items[i]),
-    totalCost: bestC,
+    chosen: chosenIndices.map((i) => work[i]),
+    totalCost: Math.floor(bestIdx / width),
     totalValue: bestV,
   };
 }
@@ -381,6 +412,9 @@ function runAlternation(
   }
 
   const lockedCost = locked.reduce((s, x) => s + x.cost, 0);
+  const support2Options = input.includeSupport ? input.supportOptions2 : [];
+  let activeSupportCe = input.includeSupport ? supportCe : null;
+  let activeSupportCe2: CeItem | null = null;
 
   let free = [...initialFree];
   let bestParty: ServantInfo[] | null = null;
@@ -412,14 +446,14 @@ function runAlternation(
     const chosen = [...kp.chosen.map((x) => x.it), ...freeChosen];
 
     // ---- 冠位助战位: 贪心选最优 (不与主助战重复) ----
-    const supportCe2 = bestSupportOption(input.supportOptions2, party, supportCe?.key ?? null);
+    activeSupportCe2 = bestSupportOption(support2Options, party, activeSupportCe?.key ?? null);
 
     // ---- 自动选从者: 按已选礼装评分 ----
     if (input.autoPickFree && freeCount > 0) {
       const partyCEs = [
         ...chosen.filter((x) => x.scope === "party"),
-        ...(supportCe ? [supportCe] : []),
-        ...(supportCe2 ? [supportCe2] : []),
+        ...(activeSupportCe ? [activeSupportCe] : []),
+        ...(activeSupportCe2 ? [activeSupportCe2] : []),
       ];
       const kappa = input.servantCostWeight ?? 0;
       const scored = pool.map((s) => {
@@ -456,24 +490,12 @@ function runAlternation(
   }
 
   const party = bestParty!;
-  const supportCe2 = bestSupportOption(input.supportOptions2, party, supportCe?.key ?? null);
-
   const freeCost = party.slice(locked.length).reduce((s, x) => s + x.cost, 0);
   const budgetCe = Math.max(input.costLimit - lockedCost - freeCost, 0);
   const freeCap = Math.max(0, input.maxCes - n);
   const paidCap = Math.min(input.maxCes, n);
 
-  let results: OptimizeResult[];
-  if (partyHasAutoForm(party)) {
-    // 形态从者: 精确枚举 CE 子集 (防"不同形态各命中一张 20%"被按张数累加高估)
-    const exactSets = selectCesExact(input, party, budgetCe, paidCap, freeCap, supportCe, supportCe2, k);
-    if (exactSets.length > 0) {
-      results = exactSets.map((chosen) => buildResult(input, supportCe, supportCe2, party, chosen));
-      return results;
-    }
-    // 子集过大回退: 走下方近似路径
-  }
-  // ---- Top-K 礼装组合 (对收敛后的队伍) ----
+  // 最终队伍确定后再选一次冠位助战
   const items = input.ceItems.map((it) => ({
     it,
     cost: it.cost,
@@ -481,23 +503,86 @@ function runAlternation(
   }));
   const usable = items.filter((x) => x.value > 0);
   const { freeChosen, paidItems } = splitFreeCes(usable, freeCap, paidCap);
+  activeSupportCe2 = bestSupportOption(support2Options, party, activeSupportCe?.key ?? null);
+  const supportCe2 = activeSupportCe2;
 
   const topSets = paidItems.length ? knapsackTopK(paidItems, budgetCe, paidCap, k) : [];
+  let results: OptimizeResult[];
+  if (partyHasAutoForm(party)) {
+    // 乐观背包选出的组合若无形态冲突, 即精确最优, 可跳过昂贵的子集枚举 (多起点只用 k=1)
+    if (k === 1) {
+      const optimisticChosen =
+        topSets.length > 0
+          ? [...topSets[0].chosen.map((x) => x.it), ...freeChosen]
+          : [...freeChosen];
+      if (!hasFormConflict(party, optimisticChosen, activeSupportCe, supportCe2)) {
+        return [buildResult(input, activeSupportCe, supportCe2, party, optimisticChosen)];
+      }
+    }
+    // 形态从者: 精确枚举 CE 子集 (防"不同形态各命中一张 20%"被按张数累加高估)
+    const exactSets = selectCesExact(
+      input,
+      party,
+      budgetCe,
+      paidCap,
+      freeCap,
+      activeSupportCe,
+      supportCe2,
+      k,
+    );
+    if (exactSets.length > 0) {
+      results = exactSets.map((chosen) =>
+        buildResult(input, activeSupportCe, supportCe2, party, chosen),
+      );
+      return results;
+    }
+    // 子集过大回退: 走下方近似路径
+  }
+  // ---- Top-K 礼装组合 (对收敛后的队伍) ----
   results =
     topSets.length > 0
       ? topSets.map((ks) =>
-          buildResult(input, supportCe, supportCe2, party, [
+          buildResult(input, activeSupportCe, supportCe2, party, [
             ...ks.chosen.map((x) => x.it),
             ...freeChosen,
           ]),
         )
-      : [buildResult(input, supportCe, supportCe2, party, [...freeChosen])];
+      : [buildResult(input, activeSupportCe, supportCe2, party, [...freeChosen])];
   return results;
 }
 
 /** 队伍中是否含 auto 形态从者 (需精确 CE 子集枚举) */
 function partyHasAutoForm(party: ServantInfo[]): boolean {
   return party.some((s) => s.forms && s.forms.length > 0);
+}
+
+/**
+ * 形态从者是否与当前礼装组存在冲突:
+ * 若每个形态从者都存在同一形态可同时吃到所有命中礼装, 则乐观计分 == 精确计分,
+ * 此时乐观背包选出的组合就是精确最优, 无需枚举全部礼装子集。
+ */
+function hasFormConflict(
+  party: ServantInfo[],
+  chosen: CeItem[],
+  supportCe: CeItem | null,
+  supportCe2: CeItem | null,
+): boolean {
+  const partyCEs = [
+    ...chosen.filter((x) => x.scope === "party"),
+    ...(supportCe ? [supportCe] : []),
+    ...(supportCe2 ? [supportCe2] : []),
+  ];
+  for (const s of party) {
+    if (!s.forms?.length) continue;
+    let optimistic = 0;
+    for (const ce of partyCEs) {
+      if (ce.traits.length === 0 || ce.traits.some((t) => servantMatchesAnyForm(s, t))) {
+        optimistic += ce.bonus;
+      }
+    }
+    if (bestFormForCes(s, partyCEs).bonus < optimistic) return true;
+  }
+  return false;
 }
 
 /**
@@ -629,110 +714,6 @@ export function optimizeTopN(input: OptimizeInput, n = 3): OptimizeResult[] {
     (a, b) => b.grandTotalPct - a.grandTotalPct || b.totalCost - a.totalCost,
   );
   return results.slice(0, n);
-}
-
-/** 子集和表: dp[k][c] = 用恰好 k 个 item 达到花费 c 的可行性 + 一组选择 */
-interface SubsetCell {
-  ok: boolean;
-  chosen: number[];
-}
-function subsetTable(items: number[], maxCount: number, maxCost: number): SubsetCell[][] {
-  const dp: SubsetCell[][] = Array.from({ length: maxCount + 1 }, () =>
-    Array.from({ length: maxCost + 1 }, () => ({ ok: false, chosen: [] as number[] })),
-  );
-  dp[0][0] = { ok: true, chosen: [] };
-  for (let i = 0; i < items.length; i++) {
-    const cost = items[i];
-    for (let k = maxCount; k >= 1; k--) {
-      for (let c = maxCost; c >= cost; c--) {
-        const prev = dp[k - 1][c - cost];
-        if (prev.ok) {
-          dp[k][c] = { ok: true, chosen: [...prev.chosen, i] };
-        }
-      }
-    }
-  }
-  return dp;
-}
-
-/**
- * 「cost最佳」方案: 在 Cost 上限内尽可能用满 cost (上高星从者 + 装满礼装)。
- * 从者(恰好自由位数量)与礼装(至多 maxCes 张)共用预算, 用子集和求总 cost 最大组合。
- * 助战(免费)仍按加成选最优。
- */
-export function optimizeCostMax(input: OptimizeInput): OptimizeResult {
-  const n = input.ownSlots;
-  const locked = input.lockedServants;
-  if (locked.length > n) {
-    return infeasible(`锁定从者数量 (${locked.length}) 超过上阵位 (${n})`, input);
-  }
-  const freeCount = n - locked.length;
-  const pool = [...input.freePool];
-  if (pool.length < freeCount) {
-    return infeasible(`可用从者不足: 还需要 ${freeCount} 名, 剩余可选 ${pool.length} 名`, input);
-  }
-  const lockedCost = locked.reduce((s, x) => s + x.cost, 0);
-  const limit = input.costLimit - lockedCost;
-  if (limit < 0) {
-    return infeasible(`Cost 不足: 锁定从者已占 ${lockedCost}, 超过上限 ${input.costLimit}`, input);
-  }
-  // 付费礼装位 = min(maxCes, 上阵人数); 超出部分为免费位 (不消耗 cost)
-  const paidCap = Math.min(input.maxCes, n);
-  const freeCap = Math.max(0, input.maxCes - n);
-
-  const svDp = subsetTable(pool.map((s) => s.cost), freeCount, limit);
-  const ceDp = subsetTable(input.ceItems.map((it) => it.cost), paidCap, limit);
-
-  const svCosts = new Set<number>();
-  for (let c = 0; c <= limit; c++) if (svDp[freeCount][c].ok) svCosts.add(c);
-  const ceCosts = new Set<number>();
-  for (let k = 0; k <= paidCap; k++) {
-    for (let c = 0; c <= limit; c++) if (ceDp[k][c].ok) ceCosts.add(c);
-  }
-
-  let bestS = 0;
-  let bestC = 0;
-  let bestT = -1;
-  for (const s of svCosts) {
-    for (const c of ceCosts) {
-      const t = s + c;
-      if (t <= limit && t > bestT) {
-        bestT = t;
-        bestS = s;
-        bestC = c;
-      }
-    }
-  }
-
-  const svChosen = svDp[freeCount][bestS].chosen;
-  let ceChosen: number[] = [];
-  for (let k = 0; k <= paidCap; k++) {
-    if (ceDp[k][bestC].ok) {
-      ceChosen = ceDp[k][bestC].chosen;
-      break;
-    }
-  }
-
-  const freeServants = svChosen.map((i) => pool[i]);
-  const party = [...locked, ...freeServants];
-  const paidCes = ceChosen.map((i) => input.ceItems[i]);
-  // 免费位: 剩余礼装按加成价值选 freeCap 张 (cost 0)
-  const paidKeys = new Set(paidCes.map((c) => c.key));
-  const freeCes = freeCap > 0
-    ? input.ceItems
-        .filter((it) => !paidKeys.has(it.key))
-        .map((it) => ({ it, value: itemValue(it, party) }))
-        .filter((x) => x.value > 0)
-        .sort((a, b) => b.value - a.value)
-        .slice(0, freeCap)
-        .map((x) => ({ ...x.it, cost: 0 }))
-    : [];
-  const chosen = [...paidCes, ...freeCes];
-  const supportCe = bestSupportOption(input.supportOptions, party, null);
-  const supportCe2 = bestSupportOption(input.supportOptions2, party, supportCe?.key ?? null);
-  const r = buildResult(input, supportCe, supportCe2, party, chosen);
-  r.isCostMax = true;
-  return r;
 }
 
 /**
@@ -869,10 +850,12 @@ export function optimizeMultiStart(input: OptimizeInput): OptimizeResult | null 
   const pool = [...input.freePool];
   if (pool.length < freeCount) return null;
   const seeds = buildSeeds(pool, freeCount);
-  const options: (CeItem | null)[] = input.includeSupport ? [null, ...input.supportOptions] : [null];
+  const allOptions: (CeItem | null)[] = input.includeSupport
+    ? [null, ...input.supportOptions]
+    : [null];
   let best: OptimizeResult | null = null;
   for (const seed of seeds) {
-    for (const opt of options) {
+    for (const opt of allOptions) {
       const r = runAlternation(input, opt, seed, 1)[0];
       if (!r?.feasible) continue;
       if (
@@ -891,7 +874,6 @@ export function optimizeMultiStart(input: OptimizeInput): OptimizeResult | null 
  * 方案列表 (全部展示, 由前端折叠后排):
  *   候选1: 加成最优 (κ=0, 纯加成)
  *   候选2: 智能方案 (κ=1, 加成第一 + κ×cost 尽量上高星) —— 通常榜首
- *   候选3: cost最佳 (尽可能用满 cost)
  * useMultiStart=false 时退化为单起点快速模式 (深度搜索开关关闭)。
  * 签名去重后按 (加成降序, 同加成 cost 降序) 排序。
  */

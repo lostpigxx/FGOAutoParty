@@ -13,17 +13,19 @@ import {
   type ServantInfo,
   type ServantViewFilters,
 } from "./data";
-import { optimizePlans, type CeItem, type OptimizeResult } from "./optimizer";
+import { optimizePlans, type CeItem, type OptimizeInput, type OptimizeResult } from "./optimizer";
 import {
   buildConfig,
   decodeConfig,
   encodeConfig,
   parseConfig,
+  parseSlotIndex,
   parseSlotStore,
   type CeSortMode,
   type ConfigSlot,
   type ParsedConfig,
   type PersistedConfig,
+  type SlotIndex,
   type SlotStore,
 } from "./config";
 import type { Ce, Servant } from "./types";
@@ -42,7 +44,7 @@ const state = {
   supportMode2: "none" as string,
   autoPickFree: true,
   /** 自动计算: 改动后立即重算; false=手动点「计算队伍」 */
-  autoCalc: false,
+  autoCalc: true,
   /** 深度搜索: 多起点收敛逃逸局部最优 (多职介更优但更慢; false=单起点快速模式) */
   deepSearch: true,
   /** 战斗形象手动选择: 从者title -> 形态key; 缺省=自动选最优 (搜索所有形态) */
@@ -56,7 +58,6 @@ const state = {
   rarityFilter: new Set(["1", "2", "3", "4", "5"]),
   classFilter: new Set<string>(),
   traitFilter: new Set<string>(),
-  ceOnly5: true,
   /** 佩戴礼装列表排序方式 */
   ceSort: "bonus" as CeSortMode,
 };
@@ -81,6 +82,22 @@ function svAvatarSrc(title: string): string {
   const no = servantsByTitle.get(title)?.collectionNo;
   return `data/sv-avatar/${no ? no : encodeURIComponent(title)}.png`;
 }
+
+/** 礼装卡面: 优先 webp (体积小), 新抓取尚未转换时回退 png, 都没有则隐藏/移除 */
+function ceArtUrl(id: string): string {
+  return `data/ce-img/${encodeURIComponent(id)}.webp`;
+}
+
+function ceArtError(img: HTMLImageElement) {
+  if (!img.dataset.fallbackTried) {
+    img.dataset.fallbackTried = "1";
+    img.src = img.src.replace(/\.webp(?=$|\?)/, ".png");
+    return;
+  }
+  if (img.classList.contains("ce-art")) img.remove();
+  else img.style.display = "none";
+}
+(window as unknown as { ceArtError: (img: HTMLImageElement) => void }).ceArtError = ceArtError;
 
 function svInfoWithExtra(title: string): ServantInfo {
   const s = servantsByTitle.get(title);
@@ -134,33 +151,32 @@ function escAttr(s: string): string {
 // 渲染: 礼装列表
 // ---------------------------------------------------------------------------
 
-function renderCeList() {
-  const list = $<HTMLDivElement>("ceList");
-  const sorted = catalog
+/** 当前展示的礼装列表 (仅 5★ 加成礼装, ID 倒序) */
+function visibleCes(): BondCeCatalog[] {
+  return catalog
     .filter((c) => ownEquipUsable(c)) // 剔除 <5% 鸡肋 (2.5% 等)
-    .filter((c) => !state.ceOnly5 || c.rarity === 5)
     // 按礼装 ID 倒序 (新礼装在前, 与从者"新从者在前"一致;
     // 国服未实装的一般是最新一批高 ID, 聚在一起方便快速取消勾选)
     .sort((a, b) => Number(b.id) - Number(a.id) || a.name.localeCompare(b.name));
-  list.innerHTML = sorted
+}
+
+function renderCeList() {
+  const list = $<HTMLDivElement>("ceList");
+  list.innerHTML = visibleCes()
     .map((c) => {
       const trait = c.traits.length
         ? ` <span class="trait">〔${esc(traitText(c.traits))}〕</span>`
         : "";
       return `<div class="ce-row">
-        <input type="checkbox" class="ce-owned" data-id="${esc(c.id)}" ${state.ownedCes.has(c.id) ? "checked" : ""} />
-        <img class="ce-art" data-id="${esc(c.id)}" src="data/ce-img/${esc(c.id)}.png" alt="${esc(c.name)}" loading="lazy" title="点击查看卡面" />
-        <div>
-          <div class="ce-name"><span class="${starClass(c.rarity)}">★${c.rarity}</span> ${esc(c.name)}<span class="jp">${esc(c.jpName)}</span></div>
-          <div class="ce-effect">${esc(c.summary)}${trait} · cost ${c.cost}</div>
-        </div>
+        <input type="checkbox" id="ce-owned-${escAttr(c.id)}" class="ce-owned" data-id="${esc(c.id)}" aria-label="持有 ${escAttr(c.name)}" ${state.ownedCes.has(c.id) ? "checked" : ""} />
+        <img class="ce-art" data-id="${esc(c.id)}" src="${ceArtUrl(c.id)}" alt="${escAttr(c.name)}" loading="lazy" title="点击查看卡面" onerror="ceArtError(this)" />
+        <label class="ce-main" for="ce-owned-${escAttr(c.id)}">
+          <span class="ce-name"><span class="${starClass(c.rarity)}">★${c.rarity}</span> ${esc(c.name)}<span class="jp">${esc(c.jpName)}</span></span>
+          <span class="ce-effect">${esc(c.summary)}${trait} · cost ${c.cost}</span>
+        </label>
       </div>`;
     })
     .join("");
-  // 图片缺失(未下载/页面不存在)时隐藏缩略图
-  list.querySelectorAll<HTMLImageElement>("img.ce-art").forEach((img) => {
-    img.addEventListener("error", () => img.remove(), { once: true });
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +225,7 @@ function renderServantList() {
           </select>`
         : "";
       html += `<div class="sv-row ${isLocked ? "locked" : ""}" data-title="${esc(s.title)}" data-locked="${isLocked ? "1" : ""}">
-        <input type="checkbox" class="sv-owned" data-title="${esc(s.title)}" ${state.ownedSv.has(s.title) ? "checked" : ""} />
+        <input type="checkbox" class="sv-owned" data-title="${esc(s.title)}" aria-label="持有 ${escAttr(s.title)}" ${state.ownedSv.has(s.title) ? "checked" : ""} />
         <img class="sv-avatar" src="${svAvatarSrc(s.title)}" alt="" loading="lazy" onerror="this.style.display='none'" />
         <div class="sv-line1">
           <span class="sv-title">${esc(s.title)}</span>
@@ -284,11 +300,11 @@ function renderClassChips() {
   });
   const allActive = state.classFilter.size === 0;
   el.innerHTML =
-    `<span class="trait-chip ${allActive ? "active" : ""}" data-class="">全部</span>` +
+    `<button type="button" class="trait-chip ${allActive ? "active" : ""}" data-class="" aria-pressed="${allActive}">全部</button>` +
     classes
       .map(
         (c) =>
-          `<span class="trait-chip ${state.classFilter.has(c) ? "active" : ""}" data-class="${esc(c)}">${esc(c)}</span>`,
+          `<button type="button" class="trait-chip ${state.classFilter.has(c) ? "active" : ""}" data-class="${escAttr(c)}" aria-pressed="${state.classFilter.has(c)}">${esc(c)}</button>`,
       )
       .join("");
 }
@@ -297,7 +313,7 @@ function renderTraitChips() {
   const el = $<HTMLSpanElement>("traitFilter");
   el.innerHTML = KEY_TRAITS.map(
     (t) =>
-      `<span class="trait-chip ${state.traitFilter.has(t) ? "active" : ""}" data-trait="${esc(t)}">${esc(KEY_TRAIT_SHORT[t])}</span>`,
+      `<button type="button" class="trait-chip ${state.traitFilter.has(t) ? "active" : ""}" data-trait="${escAttr(t)}" aria-pressed="${state.traitFilter.has(t)}">${esc(KEY_TRAIT_SHORT[t])}</button>`,
   ).join("");
 }
 
@@ -368,10 +384,21 @@ async function reloadData() {
 
 /** 旧版单账号配置 (仅用于首次迁移为配置槽) */
 const LEGACY_LS_KEY = "fgo-bond-config-v2";
-/** 多账号配置槽 */
-const SLOTS_KEY = "fgo-bond-slots-v1";
+/** 旧版 v1 多槽单键存储 (仅用于迁移) */
+const LEGACY_SLOTS_KEY = "fgo-bond-slots-v1";
+/** v2 配置槽: 列表索引 + 每个槽独立数据键 (多标签页只写自己的槽, 避免互相覆盖) */
+const SLOT_INDEX_KEY = "fgo-bond-slot-index-v2";
+const SLOT_DATA_PREFIX = "fgo-bond-slot-data-v2:";
+/** 当前标签页的活动槽 (sessionStorage: 每个标签页可独立查看不同账号) */
+const ACTIVE_SESSION_KEY = "fgo-bond-active-slot";
 
 const slotStore: SlotStore = { v: 1, activeId: "", slots: [] };
+/** 正在应用其它标签页写入的配置时, 不回写 localStorage (避免 storage 事件循环) */
+let applyingRemote = false;
+
+function slotDataKey(id: string): string {
+  return SLOT_DATA_PREFIX + id;
+}
 
 function availableCeIds(): Set<string> {
   return new Set(catalogById.keys());
@@ -391,7 +418,6 @@ function currentSettings() {
     autoPickFree: state.autoPickFree,
     autoCalc: state.autoCalc,
     deepSearch: state.deepSearch,
-    ceOnly5: state.ceOnly5,
     classFilter: [...state.classFilter],
     traitFilter: [...state.traitFilter],
     rarityFilter: [...state.rarityFilter].map((r) => Number(r)),
@@ -437,24 +463,100 @@ function activeSlot(): ConfigSlot | undefined {
   return slotStore.slots.find((s) => s.id === slotStore.activeId);
 }
 
-function saveSlotStore() {
+/** 页面顶部显示持久化相关警告 (保存失败 / 存储损坏), 用户可手动关闭 */
+function showStorageWarning(msg: string) {
+  const el = document.getElementById("storageWarning");
+  const text = document.getElementById("storageWarningText");
+  if (!el || !text) return;
+  text.textContent = msg;
+  el.hidden = false;
+}
+
+/** 把损坏的原始数据另存一份, 避免直接被新配置覆盖 */
+function backupCorruptStorage(key: string, raw: string): string | null {
   try {
-    localStorage.setItem(SLOTS_KEY, JSON.stringify(slotStore));
+    const backupKey = `${key}.corrupt-${Date.now()}`;
+    localStorage.setItem(backupKey, raw);
+    return backupKey;
   } catch {
-    /* localStorage 不可用/满 — 忽略 */
+    return null;
+  }
+}
+
+function saveSlotIndex(): boolean {
+  try {
+    const index: SlotIndex = {
+      v: 2,
+      activeId: slotStore.activeId,
+      slots: slotStore.slots.map((s) => ({ id: s.id, name: s.name })),
+    };
+    localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify(index));
+    return true;
+  } catch {
+    showStorageWarning("⚠ 配置保存失败：浏览器存储不可用或空间已满，当前改动可能在关闭页面后丢失。");
+    return false;
+  }
+}
+
+function saveSlotData(slot: ConfigSlot): boolean {
+  try {
+    localStorage.setItem(slotDataKey(slot.id), JSON.stringify(slot.config));
+    return true;
+  } catch {
+    showStorageWarning("⚠ 配置保存失败：浏览器存储不可用或空间已满，当前改动可能在关闭页面后丢失。");
+    return false;
+  }
+}
+
+/** 读取某个账号槽的配置; 缺失/损坏时备份并回退空配置 */
+function readSlotData(id: string): PersistedConfig | null {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(slotDataKey(id));
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  try {
+    const cfg = JSON.parse(raw) as PersistedConfig;
+    if (!cfg || cfg.v !== 2) throw new Error("bad");
+    if (!parseConfig(raw, availableCeIds(), allTitles())) throw new Error("bad");
+    return cfg;
+  } catch {
+    const backup = backupCorruptStorage(slotDataKey(id), raw);
+    showStorageWarning(
+      `⚠ 账号槽配置损坏${backup ? `，原始数据已备份到 localStorage 键「${backup}」` : ""}，已用空配置替代。`,
+    );
+    return defaultSlotConfig();
   }
 }
 
 /** 把当前状态写入 localStorage (当前账号配置槽, 在 recalc 末尾调用) */
 function persist() {
+  const slot = activeSlot();
+  if (!slot) return;
+  slot.config = snapshotConfig();
+  if (applyingRemote) return; // 远端改动只更新内存, 不回写造成事件循环
+  saveSlotData(slot);
+}
+
+/** 切换当前标签页的活动槽, 并更新全局“最近活动槽” */
+function setActiveSlot(id: string) {
+  slotStore.activeId = id;
   try {
-    const slot = activeSlot();
-    if (!slot) return;
-    slot.config = snapshotConfig();
-    saveSlotStore();
+    sessionStorage.setItem(ACTIVE_SESSION_KEY, id);
   } catch {
-    /* localStorage 不可用/满 — 忽略 */
+    /* sessionStorage 不可用 — 只影响刷新后恢复的活动槽 */
   }
+  saveSlotIndex();
+}
+
+/** 新建账号槽 (先写配置数据; 调用方决定是否切换活动槽并写索引) */
+function addSlot(name: string, config: PersistedConfig): ConfigSlot {
+  const slot: ConfigSlot = { id: newSlotId(), name: uniqueSlotName(name), config };
+  slotStore.slots.push(slot);
+  saveSlotData(slot);
+  return slot;
 }
 
 /** 套用解析后的配置到 state, 并同步设置控件 */
@@ -468,7 +570,6 @@ function applyParsed(p: ParsedConfig) {
   state.autoPickFree = p.settings.autoPickFree;
   state.autoCalc = p.settings.autoCalc;
   state.deepSearch = p.settings.deepSearch;
-  state.ceOnly5 = p.settings.ceOnly5;
   state.classFilter = new Set(p.settings.classFilter);
   state.traitFilter = new Set(p.settings.traitFilter);
   state.rarityFilter = new Set(p.settings.rarityFilter.map(String));
@@ -509,7 +610,6 @@ function syncSettingsInputs() {
   $<HTMLInputElement>("autoPickFree").checked = state.autoPickFree;
   $<HTMLInputElement>("autoCalc").checked = state.autoCalc;
   $<HTMLInputElement>("deepSearch").checked = state.deepSearch;
-  $<HTMLInputElement>("ceOnly5").checked = state.ceOnly5;
   document.querySelectorAll<HTMLInputElement>(".rarityFilter").forEach((cb) => {
     cb.checked = state.rarityFilter.has(cb.value);
   });
@@ -530,6 +630,13 @@ function newSlotId(): string {
 function uniqueSlotName(base: string): string {
   const taken = new Set(slotStore.slots.map((s) => s.name));
   if (!taken.has(base)) return base;
+  // 「账号 N」重名时优先找下一个空闲编号, 避免出现「账号 1 2」
+  if (/^账号 \d+$/.test(base)) {
+    for (let i = 1; ; i++) {
+      const name = `账号 ${i}`;
+      if (!taken.has(name)) return name;
+    }
+  }
   for (let i = 2; ; i++) {
     const name = `${base} ${i}`;
     if (!taken.has(name)) return name;
@@ -555,9 +662,8 @@ function defaultSlotConfig(): PersistedConfig {
       supportMode: "auto",
       supportMode2: "none",
       autoPickFree: true,
-      autoCalc: false,
+      autoCalc: true,
       deepSearch: true,
-      ceOnly5: true,
       classFilter: [],
       traitFilter: [],
       rarityFilter: [1, 2, 3, 4, 5],
@@ -586,50 +692,124 @@ function applyActiveSlotConfig(): boolean {
 
 /**
  * 初始化多账号配置槽:
- * 1) 读取已存的多槽配置;
- * 2) 没有则把旧版单账号配置 (fgo-bond-config-v2) 迁移为「账号 1」;
- * 3) 都没有则创建默认槽。
+ * 1) 读取 v2 索引与各槽独立数据;
+ * 2) 没有则把旧版 v1 多槽单键存储迁移过来;
+ * 3) 再没有则把旧版单账号配置 (fgo-bond-config-v2) 迁移为「账号 1」;
+ * 4) 都没有则创建默认槽。
  */
 function initSlotStore() {
+  let indexRaw: string | null = null;
   try {
-    const raw = localStorage.getItem(SLOTS_KEY);
-    if (raw) {
-      const parsed = parseSlotStore(raw);
-      if (parsed) {
-        slotStore.v = parsed.v;
-        slotStore.activeId = parsed.activeId;
-        slotStore.slots = parsed.slots;
-        return;
-      }
-    }
+    indexRaw = localStorage.getItem(SLOT_INDEX_KEY);
   } catch {
     /* localStorage 不可用 — 走下面的默认创建 */
   }
+  if (indexRaw) {
+    const index = parseSlotIndex(indexRaw);
+    if (index) {
+      slotStore.slots = index.slots.map((meta) => ({
+        id: meta.id,
+        name: meta.name,
+        config: readSlotData(meta.id) ?? defaultSlotConfig(),
+      }));
+      // 当前标签页的活动槽优先 (各标签页可独立查看不同账号)
+      let active = index.activeId;
+      try {
+        const sess = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+        if (sess && slotStore.slots.some((s) => s.id === sess)) active = sess;
+      } catch {
+        /* sessionStorage 不可用 — 使用索引里的 activeId */
+      }
+      if (!slotStore.slots.some((s) => s.id === active)) active = slotStore.slots[0].id;
+      slotStore.activeId = active;
+      try {
+        sessionStorage.setItem(ACTIVE_SESSION_KEY, active);
+      } catch {
+        /* 忽略 */
+      }
+      return;
+    }
+    const backup = backupCorruptStorage(SLOT_INDEX_KEY, indexRaw);
+    showStorageWarning(
+      `⚠ 账号槽列表损坏${backup ? `，原始数据已备份到「${backup}」` : ""}，已尝试从旧版数据恢复。`,
+    );
+  }
 
-  let legacyRaw: string | null = null;
+  // 旧版 v1 多槽 (单键)
+  let legacyV1: SlotStore | null = null;
   try {
-    legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
+    const raw = localStorage.getItem(LEGACY_SLOTS_KEY);
+    if (raw) {
+      const parsed = parseSlotStore(raw);
+      if (parsed) {
+        legacyV1 = parsed;
+      } else {
+        const backup = backupCorruptStorage(LEGACY_SLOTS_KEY, raw);
+        if (backup) showStorageWarning(`⚠ 旧版账号槽数据损坏，已备份到「${backup}」。`);
+      }
+    }
   } catch {
     /* 忽略 */
   }
-  let migrated = false;
-  if (legacyRaw) {
-    const p = parseConfig(legacyRaw, availableCeIds(), allTitles());
-    if (p) {
-      applyParsed(p);
-      migrated = true;
-    }
-  }
-  const id = newSlotId();
-  slotStore.slots = [{ id, name: "账号 1", config: snapshotConfig() }];
-  slotStore.activeId = id;
-  saveSlotStore();
-  if (migrated) {
+
+  let migratedKey: string | null = null;
+  if (legacyV1) {
+    slotStore.slots = legacyV1.slots;
+    slotStore.activeId = legacyV1.activeId;
+    migratedKey = LEGACY_SLOTS_KEY;
+  } else {
+    // 旧版单账号配置
+    let legacyRaw: string | null = null;
     try {
-      localStorage.removeItem(LEGACY_LS_KEY);
+      legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
     } catch {
       /* 忽略 */
     }
+    if (legacyRaw) {
+      const p = parseConfig(legacyRaw, availableCeIds(), allTitles());
+      if (p) {
+        applyParsed(p);
+        migratedKey = LEGACY_LS_KEY;
+      } else {
+        const backup = backupCorruptStorage(LEGACY_LS_KEY, legacyRaw);
+        if (backup) showStorageWarning(`⚠ 旧版单账号配置损坏，已备份到「${backup}」。`);
+      }
+    }
+    const id = newSlotId();
+    slotStore.slots = [{ id, name: "账号 1", config: snapshotConfig() }];
+    slotStore.activeId = id;
+  }
+
+  // 先写各槽数据, 再写索引; 全部成功后才清理旧键
+  let allSaved = true;
+  for (const slot of slotStore.slots) {
+    if (!saveSlotData(slot)) allSaved = false;
+  }
+  if (!saveSlotIndex()) allSaved = false;
+  try {
+    sessionStorage.setItem(ACTIVE_SESSION_KEY, slotStore.activeId);
+  } catch {
+    /* 忽略 */
+  }
+  if (migratedKey && allSaved) {
+    try {
+      localStorage.removeItem(migratedKey);
+    } catch {
+      /* 忽略 */
+    }
+  }
+}
+
+/** 解析单账号配置 JSON, 同时保留原始 v2 对象 (用于导入为新账号槽) */
+function parseConfigWithRaw(text: string): { parsed: ParsedConfig; raw: PersistedConfig } | null {
+  const parsed = parseConfig(text, availableCeIds(), allTitles());
+  if (!parsed) return null;
+  try {
+    const raw = JSON.parse(text) as PersistedConfig;
+    if (!raw || raw.v !== 2) return null;
+    return { parsed, raw };
+  } catch {
+    return null;
   }
 }
 
@@ -641,10 +821,10 @@ function clearUrlCfg() {
   history.replaceState(null, "", url.toString());
 }
 
-function configLink(): string {
+async function configLink(): Promise<string> {
   const cfg = snapshotConfig();
   const url = new URL(location.href);
-  url.searchParams.set("cfg", encodeConfig(JSON.stringify(cfg)));
+  url.searchParams.set("cfg", await encodeConfig(JSON.stringify(cfg)));
   return url.toString();
 }
 
@@ -668,6 +848,110 @@ function hint(msg: string) {
 }
 function slotHint(msg: string) {
   showHint("slotHint", msg);
+}
+
+// ---- 多标签页同步 (每个槽独立数据键, 只写当前槽) ----
+
+/** 其它标签页新增/改名/删除槽后同步槽列表; 返回是否切换了当前活动槽 */
+function syncSlotsFromStorageIndex(): boolean {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(SLOT_INDEX_KEY);
+  } catch {
+    return false;
+  }
+  if (!raw) return false;
+  const index = parseSlotIndex(raw);
+  if (!index) {
+    showStorageWarning("⚠ 账号槽列表在其它页面被修改为无法读取的内容，已忽略本次同步。");
+    return false;
+  }
+  const metaChanged =
+    index.slots.length !== slotStore.slots.length ||
+    index.slots.some((m, i) => {
+      const cur = slotStore.slots[i];
+      return !cur || cur.id !== m.id || cur.name !== m.name;
+    });
+  if (!metaChanged) return false;
+
+  const oldById = new Map(slotStore.slots.map((s) => [s.id, s]));
+  const oldActive = slotStore.activeId;
+  const oldIndex = slotStore.slots.findIndex((s) => s.id === oldActive);
+  slotStore.slots = index.slots.map((m) => {
+    const existing = oldById.get(m.id);
+    if (existing) {
+      existing.name = m.name;
+      return existing;
+    }
+    return { id: m.id, name: m.name, config: readSlotData(m.id) ?? defaultSlotConfig() };
+  });
+
+  if (slotStore.slots.some((s) => s.id === oldActive)) {
+    renderSlotTabs();
+    slotHint("账号槽列表已在其它页面更新");
+    return false;
+  }
+  // 当前活动槽在其它页面被删除: 切到相邻槽
+  const next = slotStore.slots[Math.min(Math.max(oldIndex, 0), slotStore.slots.length - 1)];
+  slotStore.activeId = next.id;
+  try {
+    sessionStorage.setItem(ACTIVE_SESSION_KEY, next.id);
+  } catch {
+    /* 忽略 */
+  }
+  applySlotConfig(next);
+  refreshAfterSlotChange();
+  recalcNow();
+  slotHint(`当前账号槽已在其它页面被删除，已切换到「${next.name}」`);
+  return true;
+}
+
+/** 其它标签页修改了某个槽的配置: 非活动槽只更新内存; 活动槽同步到界面并重算 */
+function syncSlotDataFromStorage(id: string) {
+  const slot = slotStore.slots.find((s) => s.id === id);
+  if (!slot) return;
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(slotDataKey(id));
+  } catch {
+    return;
+  }
+  if (raw === null) return;
+  let cfg: PersistedConfig;
+  let parsed: ParsedConfig;
+  try {
+    const parsedRaw = JSON.parse(raw) as PersistedConfig;
+    if (!parsedRaw || parsedRaw.v !== 2) throw new Error("bad");
+    const p = parseConfig(raw, availableCeIds(), allTitles());
+    if (!p) throw new Error("bad");
+    cfg = parsedRaw;
+    parsed = p;
+  } catch {
+    showStorageWarning(`⚠ 账号槽「${slot.name}」在其它页面写入的数据无法读取，已忽略本次同步。`);
+    return;
+  }
+  slot.config = cfg;
+  if (id !== slotStore.activeId) return;
+
+  applyingRemote = true;
+  try {
+    applyParsed(parsed);
+    refreshAfterSlotChange();
+    recalcNow();
+    slotHint(`账号「${slot.name}」已在其它页面更新，已同步`);
+  } finally {
+    applyingRemote = false;
+  }
+}
+
+function bindStorageSync() {
+  window.addEventListener("storage", (e) => {
+    if (e.key === SLOT_INDEX_KEY) {
+      syncSlotsFromStorageIndex();
+    } else if (e.key && e.key.startsWith(SLOT_DATA_PREFIX)) {
+      syncSlotDataFromStorage(e.key.slice(SLOT_DATA_PREFIX.length));
+    }
+  });
 }
 
 // ---- 多账号配置槽 UI ----
@@ -702,8 +986,7 @@ function switchSlot(id: string) {
     slotHint("该账号配置无法读取，已取消切换");
     return;
   }
-  slotStore.activeId = id;
-  saveSlotStore();
+  setActiveSlot(id);
   refreshAfterSlotChange();
   recalcNow();
   clearUrlCfg();
@@ -720,15 +1003,12 @@ function bindSlotButtons() {
   // 新建: 先保存当前槽, 再建一个默认空账号并切换过去
   $<HTMLButtonElement>("slotNew").addEventListener("click", () => {
     persist();
-    const slot: ConfigSlot = {
-      id: newSlotId(),
-      name: nextAccountName(),
-      config: defaultSlotConfig(),
-    };
-    slotStore.slots.push(slot);
-    slotStore.activeId = slot.id;
-    saveSlotStore();
-    applySlotConfig(slot);
+    const slot = addSlot(nextAccountName(), defaultSlotConfig());
+    if (!applySlotConfig(slot)) {
+      slotHint("新建账号槽失败：默认配置无法读取");
+      return;
+    }
+    setActiveSlot(slot.id);
     refreshAfterSlotChange();
     recalcNow();
     clearUrlCfg();
@@ -740,14 +1020,8 @@ function bindSlotButtons() {
     persist();
     const cur = activeSlot();
     if (!cur) return;
-    const slot: ConfigSlot = {
-      id: newSlotId(),
-      name: uniqueSlotName(`${cur.name} 副本`),
-      config: snapshotConfig(),
-    };
-    slotStore.slots.push(slot);
-    slotStore.activeId = slot.id;
-    saveSlotStore();
+    const slot = addSlot(`${cur.name} 副本`, snapshotConfig());
+    setActiveSlot(slot.id);
     renderSlotTabs();
     slotHint(`已复制当前配置为「${slot.name}」并切换`);
   });
@@ -768,7 +1042,7 @@ function bindSlotButtons() {
       return;
     }
     cur.name = name;
-    saveSlotStore();
+    saveSlotIndex();
     renderSlotTabs();
     slotHint(`已重命名为「${name}」`);
   });
@@ -789,10 +1063,14 @@ function bindSlotButtons() {
     }
     const idx = slotStore.slots.findIndex((s) => s.id === cur.id);
     slotStore.slots.splice(idx, 1);
+    try {
+      localStorage.removeItem(slotDataKey(cur.id));
+    } catch {
+      /* 忽略 */
+    }
     const next = slotStore.slots[Math.min(idx, slotStore.slots.length - 1)];
-    slotStore.activeId = next.id;
-    saveSlotStore();
     applySlotConfig(next);
+    setActiveSlot(next.id);
     refreshAfterSlotChange();
     recalcNow();
     clearUrlCfg();
@@ -800,19 +1078,120 @@ function bindSlotButtons() {
   });
 }
 
+// ---- 选择弹窗 / 下载工具 ----
+
+type ChoiceKey = "a" | "b" | "cancel";
+let choiceResolve: ((key: ChoiceKey) => void) | null = null;
+
+/** 三选一弹窗: a / b / cancel (取消) */
+function askChoice(opts: {
+  title: string;
+  text: string;
+  a: string;
+  b: string;
+  cancel?: string;
+}): Promise<ChoiceKey> {
+  return new Promise((resolve) => {
+    $<HTMLHeadingElement>("choiceTitle").textContent = opts.title;
+    $<HTMLParagraphElement>("choiceText").textContent = opts.text;
+    $<HTMLButtonElement>("choiceA").textContent = opts.a;
+    $<HTMLButtonElement>("choiceB").textContent = opts.b;
+    $<HTMLButtonElement>("choiceCancel").textContent = opts.cancel ?? "取消";
+    choiceResolve = resolve;
+    $<HTMLDivElement>("choiceModal").hidden = false;
+    $<HTMLButtonElement>("choiceA").focus();
+  });
+}
+
+function bindChoiceModal() {
+  const modal = $<HTMLDivElement>("choiceModal");
+  const finish = (key: ChoiceKey) => {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    const resolve = choiceResolve;
+    choiceResolve = null;
+    resolve?.(key);
+  };
+  $<HTMLButtonElement>("choiceA").addEventListener("click", () => finish("a"));
+  $<HTMLButtonElement>("choiceB").addEventListener("click", () => finish("b"));
+  $<HTMLButtonElement>("choiceCancel").addEventListener("click", () => finish("cancel"));
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) finish("cancel");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.hidden) finish("cancel");
+  });
+}
+
+function downloadJson(filename: string, content: string) {
+  const blob = new Blob([content], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function timestamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/** 把一份已校验的配置导入为新账号槽并切换 */
+function importConfigAsNewSlot(name: string, raw: PersistedConfig): boolean {
+  persist();
+  const slot = addSlot(name, raw);
+  if (!applySlotConfig(slot)) {
+    slotHint("该配置无法读取，已取消导入");
+    return false;
+  }
+  setActiveSlot(slot.id);
+  refreshAfterSlotChange();
+  recalcNow();
+  clearUrlCfg();
+  return true;
+}
+
+/** 把一份已校验的配置覆盖到当前账号槽 */
+function overwriteCurrentSlot(parsed: ParsedConfig) {
+  applyParsed(parsed);
+  refreshAfterSlotChange();
+  recalcNow();
+  clearUrlCfg();
+}
+
 function bindConfigButtons() {
+  $<HTMLButtonElement>("storageWarningClose").addEventListener("click", () => {
+    $<HTMLDivElement>("storageWarning").hidden = true;
+  });
   $<HTMLButtonElement>("copyConfig").addEventListener("click", async () => {
-    const link = configLink();
     try {
-      await navigator.clipboard.writeText(link);
-      hint(
-        `当前账号「${activeSlot()?.name ?? ""}」的配置链接已复制（含持有/锁定/设置），可直接发给他人或收藏`,
-      );
-    } catch {
-      window.prompt("复制配置链接:", link);
+      const link = await configLink();
+      try {
+        await navigator.clipboard.writeText(link);
+        hint(
+          `当前账号「${activeSlot()?.name ?? ""}」的配置链接已复制（含持有/锁定/设置），可直接发给他人或收藏`,
+        );
+      } catch {
+        window.prompt("复制配置链接:", link);
+      }
+    } catch (e) {
+      hint(`生成配置链接失败：${(e as Error).message}`);
     }
   });
   $<HTMLButtonElement>("resetConfig").addEventListener("click", () => {
+    const cur = activeSlot();
+    if (
+      !window.confirm(
+        `确定重置当前账号「${cur?.name ?? ""}」的配置吗？\n将清空持有礼装/从者、锁定、战斗形象与全部设置（其他账号不受影响），且无法恢复。`,
+      )
+    ) {
+      return;
+    }
     state.ownedCes = new Map();
     state.ownedSv = new Set();
     state.locked = [];
@@ -827,9 +1206,8 @@ function bindConfigButtons() {
     state.supportMode = "auto";
     state.supportMode2 = "none";
     state.autoPickFree = true;
-    state.autoCalc = false;
+    state.autoCalc = true;
     state.deepSearch = true;
-    state.ceOnly5 = true;
     state.classFilter = new Set();
     state.traitFilter = new Set();
     state.rarityFilter = new Set(["1", "2", "3", "4", "5"]);
@@ -849,24 +1227,26 @@ function bindConfigButtons() {
   // ---- 导出配置: 直接浏览器下载本地 JSON 文件 (下载目录由浏览器决定) ----
   const cfgContent = () => JSON.stringify(snapshotConfig(), null, 2);
   const defaultCfgName = () => {
-    const d = new Date();
-    const p = (n: number) => String(n).padStart(2, "0");
     const slotName =
       (activeSlot()?.name ?? "账号").replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 30) || "账号";
-    return `fgo-bond-config-${slotName}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.json`;
+    return `fgo-bond-config-${slotName}-${timestamp()}.json`;
   };
   $<HTMLButtonElement>("exportConfig").addEventListener("click", () => {
-    const blob = new Blob([cfgContent()], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = defaultCfgName();
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadJson(defaultCfgName(), cfgContent());
     hint(`当前账号「${activeSlot()?.name ?? ""}」的配置已导出（浏览器下载），可在「导入配置」恢复`);
   });
+
+  // ---- 导出/导入全部账号配置槽 ----
+  $<HTMLButtonElement>("exportAllConfig").addEventListener("click", () => {
+    const payload: SlotStore = {
+      v: 1,
+      activeId: slotStore.activeId,
+      slots: slotStore.slots.map((s) => ({ id: s.id, name: s.name, config: s.config })),
+    };
+    downloadJson(`fgo-bond-accounts-${timestamp()}.json`, JSON.stringify(payload, null, 2));
+    hint(`已导出全部 ${slotStore.slots.length} 个账号配置槽（浏览器下载）`);
+  });
+
   const importBtn = $<HTMLButtonElement>("importConfig");
   const fileInput = $<HTMLInputElement>("importFile");
   importBtn.addEventListener("click", () => fileInput.click());
@@ -874,22 +1254,73 @@ function bindConfigButtons() {
     const f = fileInput.files?.[0];
     if (!f) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const text = String(reader.result ?? "");
-        const p = parseConfig(text, availableCeIds(), allTitles());
-        if (!p) throw new Error("bad");
-        applyParsed(p);
-        renderSupportOptions();
-        renderCeList();
-        renderServantList();
-        recalcNow(); // 导入后强制计算
-        clearUrlCfg();
-        hint(`已从文件导入配置到当前账号「${activeSlot()?.name ?? ""}」：${f.name}`);
+        const both = parseConfigWithRaw(text);
+        if (!both) throw new Error("bad");
+        const curName = activeSlot()?.name ?? "";
+        const choice = await askChoice({
+          title: "导入配置",
+          text: `文件「${f.name}」中包含一份账号配置。\n选择「新建账号槽」会保留现有账号；选择「覆盖当前账号」会替换当前「${curName}」的全部配置。`,
+          a: "新建账号槽（推荐）",
+          b: `覆盖当前账号「${curName}」`,
+        });
+        if (choice === "a") {
+          if (importConfigAsNewSlot("导入配置", both.raw)) {
+            hint(`已新建账号槽「${activeSlot()?.name ?? ""}」并导入：${f.name}`);
+          }
+        } else if (choice === "b") {
+          overwriteCurrentSlot(both.parsed);
+          hint(`已覆盖当前账号「${curName}」：${f.name}`);
+        }
       } catch {
-        hint("导入失败：文件不是有效的配置 JSON（可先用「导出配置到文件」生成）");
+        hint("导入失败：文件不是有效的配置 JSON（可先用「导出配置」生成）");
       }
       fileInput.value = "";
+    };
+    reader.readAsText(f, "utf-8");
+  });
+
+  const importAllBtn = $<HTMLButtonElement>("importAllConfig");
+  const importAllInput = $<HTMLInputElement>("importAllFile");
+  importAllBtn.addEventListener("click", () => importAllInput.click());
+  importAllInput.addEventListener("change", () => {
+    const f = importAllInput.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = parseSlotStore(String(reader.result ?? ""));
+        if (!parsed) throw new Error("bad");
+        if (
+          !window.confirm(
+            `将导入 ${parsed.slots.length} 个账号配置槽，并追加到现有 ${slotStore.slots.length} 个账号（不会覆盖现有账号）。\n是否继续？`,
+          )
+        ) {
+          importAllInput.value = "";
+          return;
+        }
+        persist();
+        const pairs = parsed.slots.map((s) => ({ imported: s, local: addSlot(s.name, s.config) }));
+        saveSlotIndex();
+        const target =
+          pairs.find((p) => p.imported.id === parsed.activeId)?.local ?? pairs[0]?.local;
+        if (target && applySlotConfig(target)) {
+          setActiveSlot(target.id);
+          refreshAfterSlotChange();
+          recalcNow();
+        } else {
+          renderSlotTabs();
+        }
+        clearUrlCfg();
+        hint(
+          `已导入 ${parsed.slots.length} 个账号配置槽${target ? `，当前账号「${target.name}」` : ""}`,
+        );
+      } catch {
+        hint("导入全部账号失败：文件不是有效的账号备份 JSON（可先用「导出全部账号」生成）");
+      }
+      importAllInput.value = "";
     };
     reader.readAsText(f, "utf-8");
   });
@@ -923,10 +1354,132 @@ function bindRefreshButton() {
 }
 
 // ---------------------------------------------------------------------------
-// 计算
+// 计算 (Web Worker; 不可用时回退主线程同步计算)
 // ---------------------------------------------------------------------------
 
-function recalcNow() {
+interface CalcRequest {
+  id: number;
+  input: OptimizeInput;
+  deepSearch: boolean;
+}
+
+interface CalcResponse {
+  id: number;
+  results: OptimizeResult[];
+  error?: string;
+}
+
+let calcWorker: Worker | null = null;
+let workerUnavailable = false;
+let calcSeq = 0;
+/** 最新计算请求 id; 0 = 当前没有等待中的结果 */
+let activeCalcId = 0;
+let activeWarnings: string[] = [];
+let calcDebounce: number | undefined;
+let inFlightTask: CalcRequest | null = null;
+let staleCalc = false;
+
+/** 让挂起的旧计算结果失效 (手动模式改动 / 新的校验错误) */
+function invalidatePendingCalc() {
+  if (calcDebounce !== undefined) {
+    window.clearTimeout(calcDebounce);
+    calcDebounce = undefined;
+  }
+  activeCalcId = 0;
+  activeWarnings = [];
+  inFlightTask = null;
+}
+
+/** 把 worker (或主线程回退) 结果应用到界面 */
+function finishCalc(id: number, response: CalcResponse) {
+  if (id !== activeCalcId) return;
+  activeCalcId = 0;
+  inFlightTask = null;
+  const warnings = activeWarnings;
+  activeWarnings = [];
+  if (response.error) {
+    $<HTMLDivElement>("result").innerHTML =
+      `<div class="error-box">计算失败：${esc(response.error)}</div>`;
+  } else {
+    renderResult(response.results, warnings);
+  }
+  staleCalc = false;
+  paintCalcState();
+}
+
+function ensureCalcWorker(): Worker | null {
+  if (workerUnavailable) return null;
+  if (calcWorker) return calcWorker;
+  try {
+    const w = new Worker(new URL("./optimizer.worker.ts", import.meta.url), { type: "module" });
+    w.onmessage = (ev: MessageEvent<CalcResponse>) => {
+      const data = ev.data;
+      if (data.id === activeCalcId) {
+        inFlightTask = null;
+        finishCalc(data.id, data);
+      }
+    };
+    w.onerror = () => {
+      // Worker 无法使用: 改用主线程同步计算, 之后也不再创建 Worker
+      workerUnavailable = true;
+      calcWorker = null;
+      try {
+        w.terminate();
+      } catch {
+        /* ignore */
+      }
+      const task = inFlightTask;
+      inFlightTask = null;
+      if (task && task.id === activeCalcId) runCalcSync(task);
+    };
+    calcWorker = w;
+    return w;
+  } catch {
+    workerUnavailable = true;
+    return null;
+  }
+}
+
+function runCalcSync(task: CalcRequest) {
+  try {
+    finishCalc(task.id, { id: task.id, results: optimizePlans(task.input, task.deepSearch) });
+  } catch (e) {
+    finishCalc(task.id, {
+      id: task.id,
+      results: [],
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
+}
+
+function runCalc(task: CalcRequest) {
+  if (workerUnavailable) {
+    runCalcSync(task);
+    return;
+  }
+  const w = ensureCalcWorker();
+  if (!w) {
+    runCalcSync(task);
+    return;
+  }
+  inFlightTask = task;
+  try {
+    w.postMessage(task);
+  } catch {
+    workerUnavailable = true;
+    calcWorker = null;
+    try {
+      w.terminate();
+    } catch {
+      /* ignore */
+    }
+    inFlightTask = null;
+    runCalcSync(task);
+  }
+}
+
+/** 构建当前输入; 输入不足时直接把错误显示到结果区并返回 null */
+function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
   const resultEl = $<HTMLDivElement>("result");
   const filters = currentViewFilters();
 
@@ -935,7 +1488,9 @@ function recalcNow() {
     lockedAll = state.locked.map(svInfoWithExtra);
   } catch (e) {
     resultEl.innerHTML = `<div class="error-box">${esc((e as Error).message)}</div>`;
-    return;
+    invalidatePendingCalc();
+    paintCalcState();
+    return null;
   }
   // 筛选约束一切: 不满足筛选的锁定从者不参与计算 (提示并移出)
   const locked = lockedAll.filter((info) => servantPassesFilters(info, filters));
@@ -950,7 +1505,7 @@ function recalcNow() {
   const needed = state.ownSlots - locked.length;
   if (freePool.length < needed) {
     if (state.ownedSv.size === 0) {
-      resultEl.innerHTML = `<div class="error-box">尚未选择任何持有从者：请在上方「从者」面板勾选你拥有的从者（可用「全选」或按职阶/特性筛选后「反选」）。</div>`;
+      resultEl.innerHTML = `<div class="error-box">尚未选择任何持有从者：请在上方「从者」面板勾选你拥有的从者（可用「全选」或按职阶/特性筛选后「清空」）。</div>`;
     } else if (
       filters.classes.size > 0 ||
       filters.traits.size > 0 ||
@@ -960,8 +1515,11 @@ function recalcNow() {
     } else {
       resultEl.innerHTML = `<div class="error-box">持有从者数量不足：已选 ${state.ownedSv.size} 名，还需要 ${needed} 名可补位。请在上方「从者」面板勾选更多从者。</div>`;
     }
+    invalidatePendingCalc();
     persist();
-    return;
+    staleCalc = false;
+    paintCalcState();
+    return null;
   }
 
   // 被筛选挡掉的锁定从者提示
@@ -994,7 +1552,7 @@ function recalcNow() {
         ? autoSupported
         : supportOptions.filter((o) => o.key === state.supportMode2);
 
-  const input = {
+  const input: OptimizeInput = {
     costLimit: state.costLimit,
     ownSlots: state.ownSlots,
     maxCes: state.maxCes,
@@ -1007,20 +1565,53 @@ function recalcNow() {
     autoPickFree: state.autoPickFree,
   };
 
-  const top = optimizePlans(input, state.deepSearch);
-  renderResult(top, filterWarnings);
+  return { input, warnings: filterWarnings };
+}
+
+/**
+ * 请求计算: 立即构建输入并保存配置, 再交给 Worker (可防抖 150ms)。
+ * 自动计算开启时由 recalc() 带防抖调用; 手动点击/切换账号/导入等立即计算。
+ */
+function recalcNow(debounceMs = 0) {
+  const prepared = prepareCalc();
+  if (!prepared) return;
+  const id = ++calcSeq;
+  activeCalcId = id;
+  activeWarnings = prepared.warnings;
   persist();
   staleCalc = false;
   paintCalcState();
+  if (calcDebounce !== undefined) {
+    window.clearTimeout(calcDebounce);
+    calcDebounce = undefined;
+  }
+  const task: CalcRequest = { id, input: prepared.input, deepSearch: state.deepSearch };
+  if (debounceMs > 0) {
+    calcDebounce = window.setTimeout(() => {
+      calcDebounce = undefined;
+      if (id === activeCalcId) runCalc(task);
+    }, debounceMs);
+  } else {
+    runCalc(task);
+  }
 }
 
 // ---- 自动/手动计算 ----
-let staleCalc = false;
 function paintCalcState() {
   const b = document.getElementById("calcBtn") as HTMLButtonElement | null;
-  if (b) b.classList.toggle("dirty", !!state && staleCalc && !state.autoCalc);
+  const calculating = activeCalcId !== 0;
+  if (b) {
+    b.classList.toggle("dirty", staleCalc && !state.autoCalc && !calculating);
+    b.disabled = calculating;
+  }
   const h = document.getElementById("calcHint");
-  if (h) h.textContent = !state.autoCalc && staleCalc ? "有改动 · 点「计算队伍」更新" : "";
+  if (h) {
+    h.textContent = calculating
+      ? "正在计算…"
+      : !state.autoCalc && staleCalc
+        ? "有改动 · 点「计算队伍」更新"
+        : "";
+  }
 }
 function markStale() {
   staleCalc = true;
@@ -1029,9 +1620,10 @@ function markStale() {
 /** 交互入口: 自动计算开启时改动即重算; 关闭时仅保存改动并标记待更新, 由「计算队伍」按钮手动重算 */
 function recalc() {
   if (state.autoCalc) {
-    recalcNow();
+    recalcNow(150);
   } else {
     persist();
+    invalidatePendingCalc();
     markStale();
   }
 }
@@ -1109,7 +1701,7 @@ function renderTeam(r: OptimizeResult): string {
         : "";
     return `<div class="slot">
       <div class="pos">${pos}${slot.locked ? ` <span class="locked-tag">· 锁定</span> <button class="unlock-slot" data-title="${esc(sv.name)}" title="快速取消锁定（该从者将不再强制上阵）">取消锁定</button>` : ""}</div>
-      <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="快速反选：把该从者移出『持有』，下次组队不再选他（可在从者面板重新勾选）">反选</button>`}</div>
+      <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在从者面板重新勾选）">移除持有</button>`}</div>
       <div class="sv-traits">${badges.length ? badges.map(esc).join(" / ") : "—"}</div>
       <div class="bonus">该从者全队加成 +${round(slot.partyBonus)}%</div>
       ${formTip}
@@ -1123,8 +1715,8 @@ function renderTeam(r: OptimizeResult): string {
     const ce2 = r.support2?.ce ?? null;
     teamHtml += `<div class="slot support-slot">
       <div class="pos">助战位（好友${ce2 ? " ×2" : ""}，cost 不计入）</div>
-      <div class="ce">${ce ? `<img class="eq-thumb" src="data/ce-img/${encodeURIComponent(ce.id)}.png" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>① <span class="ce-name2">${esc(ce.name)}</span> ${esc(ce.label)} · cost ${ce.cost}<span class="sv-cost">（不计入）</span></span>` : "① 无礼装"}</div>
-      ${ce2 ? `<div class="ce"><img class="eq-thumb" src="data/ce-img/${encodeURIComponent(ce2.id)}.png" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>② <span class="ce-name2">${esc(ce2.name)}</span> ${esc(ce2.label)} · cost ${ce2.cost}<span class="sv-cost">（不计入）</span></span></div>` : ""}
+      <div class="ce">${ce ? `<img class="eq-thumb" src="${ceArtUrl(ce.id)}" alt="" loading="lazy" onerror="ceArtError(this)" /> <span>① <span class="ce-name2">${esc(ce.name)}</span> ${esc(ce.label)} · cost ${ce.cost}<span class="sv-cost">（不计入）</span></span>` : "① 无礼装"}</div>
+      ${ce2 ? `<div class="ce"><img class="eq-thumb" src="${ceArtUrl(ce2.id)}" alt="" loading="lazy" onerror="ceArtError(this)" /> <span>② <span class="ce-name2">${esc(ce2.name)}</span> ${esc(ce2.label)} · cost ${ce2.cost}<span class="sv-cost">（不计入）</span></span></div>` : ""}
       <div class="bonus">效果已计入下方各从者加成</div>
     </div>`;
   }
@@ -1138,7 +1730,7 @@ function renderTeam(r: OptimizeResult): string {
       (c, i) =>
         `<div class="eq-item" data-ce-name="${escAttr(c.name)}" data-ce-bonus="${c.bonus}" data-ce-cost="${c.cost}">
           <div class="eq-cover">
-            <img class="eq-img" src="data/ce-img/${encodeURIComponent(c.id)}.png" alt="${escAttr(c.name)}" loading="lazy" onerror="this.style.display='none'" />
+            <img class="eq-img" src="${ceArtUrl(c.id)}" alt="${escAttr(c.name)}" loading="lazy" onerror="ceArtError(this)" />
             <span class="eq-index">${i + 1}</span>
           </div>
           <div class="eq-name" title="${escAttr(c.name)}">${esc(c.name)}</div>
@@ -1233,23 +1825,47 @@ function round(x: number): number {
   return Math.round(x * 10) / 10;
 }
 
+/** 读取数字输入框; 空/非法返回 null (保留原值, 不把 0 误当空) */
+function readIntInput(el: HTMLInputElement, min: number, max: number): number | null {
+  const raw = el.value.trim();
+  if (raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
 // ---------------------------------------------------------------------------
 // 事件绑定
 // ---------------------------------------------------------------------------
 
 function bindEvents() {
   $<HTMLInputElement>("costLimit").addEventListener("input", (e) => {
-    state.costLimit = Math.max(1, Number((e.target as HTMLInputElement).value) || 113);
+    const v = readIntInput(e.target as HTMLInputElement, 1, 999);
+    if (v === null) return;
+    state.costLimit = v;
     recalc();
   });
   $<HTMLInputElement>("ownSlots").addEventListener("input", (e) => {
-    state.ownSlots = Math.min(5, Math.max(1, Number((e.target as HTMLInputElement).value) || 5));
+    const v = readIntInput(e.target as HTMLInputElement, 1, 5);
+    if (v === null) return;
+    state.ownSlots = v;
     renderServantList();
     recalc();
   });
   $<HTMLInputElement>("maxCes").addEventListener("input", (e) => {
-    state.maxCes = Math.min(6, Math.max(0, Number((e.target as HTMLInputElement).value) || 5));
+    const v = readIntInput(e.target as HTMLInputElement, 0, 6);
+    if (v === null) return;
+    state.maxCes = v;
     recalc();
+  });
+  $<HTMLInputElement>("costLimit").addEventListener("blur", (e) => {
+    (e.target as HTMLInputElement).value = String(state.costLimit);
+  });
+  $<HTMLInputElement>("ownSlots").addEventListener("blur", (e) => {
+    (e.target as HTMLInputElement).value = String(state.ownSlots);
+  });
+  $<HTMLInputElement>("maxCes").addEventListener("blur", (e) => {
+    (e.target as HTMLInputElement).value = String(state.maxCes);
   });
   const applyPreset = (own: number, ces: number, sup2: string, msg: string) => {
     state.ownSlots = own;
@@ -1283,17 +1899,15 @@ function bindEvents() {
   });
   $<HTMLInputElement>("autoCalc").addEventListener("change", (e) => {
     state.autoCalc = (e.target as HTMLInputElement).checked;
+    persist();
     if (state.autoCalc) {
-      staleCalc = false;
       recalcNow(); // 重新开启自动时按最新改动立即算一次
     } else {
-      persist();
       paintCalcState();
     }
   });
   $<HTMLButtonElement>("calcBtn").addEventListener("click", () => {
     recalcNow();
-    hint("方案已更新");
   });
   $<HTMLInputElement>("deepSearch").addEventListener("change", (e) => {
     state.deepSearch = (e.target as HTMLInputElement).checked;
@@ -1317,20 +1931,14 @@ function bindEvents() {
   });
 
   $<HTMLButtonElement>("ceSelectAll").addEventListener("click", () => {
-    for (const c of catalog) {
+    for (const c of visibleCes()) {
       state.ownedCes.set(c.id, true); // 默认满破
     }
     renderCeList();
     recalc();
   });
   $<HTMLButtonElement>("ceSelectNone").addEventListener("click", () => {
-    state.ownedCes.clear();
-    renderCeList();
-    recalc();
-  });
-
-  $<HTMLInputElement>("ceOnly5").addEventListener("change", (e) => {
-    state.ceOnly5 = (e.target as HTMLInputElement).checked;
+    for (const c of visibleCes()) state.ownedCes.delete(c.id);
     renderCeList();
     recalc();
   });
@@ -1352,7 +1960,10 @@ function bindEvents() {
   const artImg = $<HTMLImageElement>("artImg");
   const artName = $<HTMLHeadingElement>("artName");
   const showArt = (id: string) => {
-    artImg.src = `data/ce-img/${encodeURIComponent(id)}.png`;
+    artImg.style.display = "";
+    delete artImg.dataset.fallbackTried;
+    artImg.onerror = () => ceArtError(artImg);
+    artImg.src = ceArtUrl(id);
     artName.textContent = catalogById.get(id)?.name ?? `礼装 ${id}`;
     artModal.hidden = false;
   };
@@ -1452,7 +2063,7 @@ function bindEvents() {
       .forEach((list) => sortEquippedList(list, mode));
   });
 
-  // 方案卡: 快速反选从者 (从持有中移除, 之后组队不再选)
+  // 方案卡: 快速移除持有 (之后组队不再选)
   $<HTMLDivElement>("result").addEventListener("click", (e) => {
     const t = e.target as HTMLElement;
     const kick = t.closest("button.sv-kick");
@@ -1462,7 +2073,7 @@ function bindEvents() {
       state.ownedSv.delete(title);
       renderServantList();
       recalc();
-      hint(`已反选「${title}」：从持有中移除，可到从者面板重新勾选`);
+      hint(`已移除持有「${title}」，可到从者面板重新勾选`);
       return;
     }
     const ul = t.closest("button.unlock-slot");
@@ -1526,25 +2137,39 @@ async function main() {
     await loadData();
     renderSupportOptions();
     renderClassChips();
+    bindChoiceModal();
     initSlotStore();
+    // 先载入当前账号槽, 这样从分享链接新建槽时能正确保存原账号
+    applyActiveSlotConfig();
 
-    // 恢复配置: URL 参数优先 (分享链接, 写入当前账号槽), 其次当前账号槽
-    let applied = false;
+    // 分享链接: 让用户选择新建账号槽 (推荐, 不覆盖当前账号) 或覆盖当前账号
     const urlCfg = new URLSearchParams(location.search).get("cfg");
     if (urlCfg) {
       try {
-        const p = parseConfig(decodeConfig(urlCfg), availableCeIds(), allTitles());
-        if (p) {
-          applyParsed(p);
-          applied = true;
-          persist(); // 链接配置写入当前账号槽, 之后刷新页面依然生效
-          clearUrlCfg(); // 避免刷新时再次覆盖切换后的其它账号
+        const text = await decodeConfig(urlCfg);
+        const both = parseConfigWithRaw(text);
+        if (both) {
+          const curName = activeSlot()?.name ?? "";
+          const choice = await askChoice({
+            title: "发现分享配置",
+            text: `分享链接中包含一份账号配置。\n选择「新建账号槽」会保留当前账号「${curName}」并新增一个槽；选择「覆盖当前账号」会替换当前「${curName}」的全部配置。`,
+            a: "新建账号槽（推荐）",
+            b: `覆盖当前账号「${curName}」`,
+          });
+          if (choice === "a") {
+            persist();
+            const slot = addSlot("分享配置", both.raw);
+            if (applySlotConfig(slot)) setActiveSlot(slot.id);
+          } else if (choice === "b") {
+            applyParsed(both.parsed);
+            persist();
+          }
         }
       } catch {
         /* 无效链接忽略 */
       }
+      clearUrlCfg(); // 处理完就移除参数, 避免刷新时重复弹窗/覆盖
     }
-    if (!applied) applyActiveSlotConfig();
 
     renderSlotTabs();
     renderTraitChips();
@@ -1554,6 +2179,7 @@ async function main() {
     bindRefreshButton();
     bindSlotButtons();
     bindConfigButtons();
+    bindStorageSync();
     void loadDataStatus();
     recalcNow();
   } catch (e) {
