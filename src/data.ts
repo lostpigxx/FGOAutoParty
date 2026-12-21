@@ -155,6 +155,7 @@ export function svSnapshots(info: ServantInfo): ServantInfo[] {
   if (!snaps) {
     snaps = info.forms.map((f) => ({
       ...info,
+      cost: f.cost ?? info.cost,
       attr1: f.attr1,
       attr2: f.attr2,
       gender: f.gender,

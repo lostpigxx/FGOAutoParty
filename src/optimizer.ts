@@ -34,6 +34,8 @@ export interface OptimizeInput {
   ownSlots: number;
   /** 最多装备的礼装数 (<= ownSlots; 卡 cost 时可减少) */
   maxCes: number;
+  /** 冠位战从者数: 每位冠位从者提供 1 个免费礼装位 (受 maxCes - ownSlots 限制) */
+  grandServants?: number;
   /** 折中方案权重 κ: 自由从者评分 = 特性加成 + κ×cost (0=纯加成) */
   servantCostWeight?: number;
   /** 是否计算助战位 (借用好友, cost 不计入) */
@@ -366,7 +368,12 @@ function buildResult(
 }
 
 
-/** 免费礼装位 (冠位模式: 装备数可大于上阵人数, 超出部分 cost 计 0) */
+/** 免费礼装位: 每位冠位从者提供 1 个, 且不超过「礼装数上限 - 上阵人数」 */
+function freeCeSlots(input: OptimizeInput): number {
+  return Math.min(Math.max(0, input.maxCes - input.ownSlots), input.grandServants ?? 0);
+}
+
+/** 冠位模式: 免费位上的礼装 cost 计 0 */
 function splitFreeCes(
   items: { it: CeItem; cost: number; value: number }[],
   freeCap: number,
@@ -439,7 +446,7 @@ function runAlternation(
       ];
     }
     const usable = items.filter((x) => x.value > 0);
-    const freeCap = Math.max(0, input.maxCes - n);
+    const freeCap = freeCeSlots(input);
     const paidCap = Math.min(input.maxCes, n);
     const { freeChosen, paidItems } = splitFreeCes(usable, freeCap, paidCap);
     const kp = knapsack(paidItems, budgetCe, paidCap);
@@ -492,7 +499,7 @@ function runAlternation(
   const party = bestParty!;
   const freeCost = party.slice(locked.length).reduce((s, x) => s + x.cost, 0);
   const budgetCe = Math.max(input.costLimit - lockedCost - freeCost, 0);
-  const freeCap = Math.max(0, input.maxCes - n);
+  const freeCap = freeCeSlots(input);
   const paidCap = Math.min(input.maxCes, n);
 
   // 最终队伍确定后再选一次冠位助战
@@ -729,7 +736,7 @@ export function optimizeLockedBest(input: OptimizeInput): OptimizeResult | null 
   const pool = [...input.freePool];
   if (pool.length < freeCount) return null;
   const lockedCost = locked.reduce((s, x) => s + x.cost, 0);
-  const freeCap = Math.max(0, input.maxCes - n);
+  const freeCap = freeCeSlots(input);
   const paidCap = Math.min(input.maxCes, n);
   const cheapest = cheapestFillers(pool, freeCount);
   const cheapestCost = cheapest.reduce((s, x) => s + x.cost, 0);

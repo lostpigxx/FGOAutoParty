@@ -16,6 +16,7 @@ function baseInput(): ConfigInput {
       costLimit: 113,
       ownSlots: 6,
       maxCes: 5,
+      grandServants: 0,
       includeSupport: true,
       supportMode: "auto",
       supportMode2: "none",
@@ -103,6 +104,14 @@ describe("配置持久化", () => {
     expect(parsed.settings.costLimit).toBe(999);
     expect(parsed.settings.ownSlots).toBe(1);
     expect(parsed.settings.rarityFilter).toEqual([1, 3]);
+
+    cfg.settings.ownSlots = 99;
+    cfg.settings.maxCes = 99;
+    cfg.settings.grandServants = 99;
+    const high = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
+    expect(high.settings.ownSlots).toBe(6);
+    expect(high.settings.maxCes).toBe(18);
+    expect(high.settings.grandServants).toBe(6);
   });
 
   it("缺字段时取默认: 筛选空/稀有度全选", () => {
@@ -113,9 +122,11 @@ describe("配置持久化", () => {
     delete cfg.settings.rarityFilter;
     delete cfg.settings.ceSort;
     delete cfg.settings.autoCalc;
+    delete cfg.settings.grandServants;
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
     expect(parsed.settings.autoCalc).toBe(true);
     expect(parsed.settings.maxCes).toBe(5);
+    expect(parsed.settings.grandServants).toBe(0);
     expect(parsed.settings.classFilter).toEqual([]);
     expect(parsed.settings.traitFilter).toEqual([]);
     expect(parsed.settings.rarityFilter).toEqual([1, 2, 3, 4, 5]);

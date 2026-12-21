@@ -117,12 +117,17 @@ describe("优化器: 形态精确计算 (防双 20% 高估)", () => {
   });
 });
 
-describe("马修: COST=0 + Paladin 家族", () => {
-  it("cost 覆盖为 0 (不按稀有度4→12)", () => {
+describe("马修: 基础形态 COST=0 + Paladin 家族 COST=16", () => {
+  it("基础/常规形态 cost 0, Paladin 家族形态 cost 16", () => {
     const info = toServantInfo(findSv("玛修·基列莱特"));
     expect(info.cost).toBe(0);
     expect(info.forms?.some((f) => f.key.startsWith("形态:"))).toBe(true);
-    const pal = svSnapshots(info).find((_, i) => info.forms![i].key === "形态:Paladin")!;
+    const snaps = svSnapshots(info);
+    for (let i = 0; i < info.forms!.length; i++) {
+      const key = info.forms![i].key;
+      expect(snaps[i].cost).toBe(key.startsWith("形态:") ? 16 : 0);
+    }
+    const pal = snaps.find((_, i) => info.forms![i].key === "形态:Paladin")!;
     expect(pal.subAttr).toBe("人");
     expect(pal.traits).not.toContain("天地从者"); // Paladin 无 亚从者 特性
   });
@@ -146,6 +151,33 @@ describe("马修: COST=0 + Paladin 家族", () => {
     // 马修 cost0 → 剩余预算 20 ≥ 礼装12
     expect(best.totalCost).toBe(12); // 1 张 20% 礼装
     expect(best.totalPct).toBe(20);
+  });
+
+  it("锁定 Paladin 马修 cost 16: 预算约束生效", () => {
+    const info = toServantInfo(findSv("玛修·基列莱特"));
+    const palInfo = svSnapshots(info).find(
+      (_, i) => info.forms![i].key === "形态:Paladin",
+    )!;
+    const mkInput = (costLimit: number): OptimizeInput => ({
+      costLimit,
+      ownSlots: 1,
+      maxCes: 1,
+      includeSupport: false,
+      supportOptions: [],
+      supportOptions2: [],
+      ceItems: [mkCe("m1", 20, ["活在当下的人类"], "迦勒底之晨")],
+      lockedServants: [palInfo],
+      freePool: [],
+      autoPickFree: true,
+    });
+    const limited = optimizePlans(mkInput(27), true)[0];
+    expect(limited.feasible).toBe(true);
+    expect(limited.totalCost).toBe(16); // 16 + 礼装 12 超出 27, 不能装礼装
+    expect(limited.totalPct).toBe(0);
+    const enough = optimizePlans(mkInput(28), true)[0];
+    expect(enough.feasible).toBe(true);
+    expect(enough.totalCost).toBe(28);
+    expect(enough.totalPct).toBe(20);
   });
 });
 

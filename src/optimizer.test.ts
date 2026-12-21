@@ -321,6 +321,38 @@ describe("优化器基础", () => {
     expect(r.chosenCe.length).toBe(2); // 预算充足也只装 2 张
   });
 
+  it("冠位从者数: 每位提供 1 个免费礼装位, 受 maxCes-ownSlots 限制", () => {
+    const pool = Array.from({ length: 6 }, (_, i) => svInfo(`从者${i}`, { cost: 3 }));
+    const ceItems = Array.from({ length: 12 }, (_, i) =>
+      ce({ key: `c${i}`, name: `C${i}+5%`, cost: 12, bonus: 5, scope: "self" }),
+    );
+    const input = (grandServants: number) =>
+      baseInput({
+        costLimit: 90,
+        ownSlots: 6,
+        maxCes: 10,
+        grandServants,
+        freePool: pool,
+        ceItems,
+      });
+    const two = optimize(input(2));
+    expect(two.feasible).toBe(true);
+    expect(two.chosenCe.length).toBe(8); // 6 付费 + 2 免费
+    expect(two.chosenCe.filter((c) => c.cost === 0).length).toBe(2);
+    expect(two.totalCost).toBe(90); // 6 从者×3 + 6 付费礼装×12
+
+    const four = optimize(input(4));
+    expect(four.chosenCe.length).toBe(10); // 6 付费 + 4 免费
+    expect(four.chosenCe.filter((c) => c.cost === 0).length).toBe(4);
+    expect(four.totalCost).toBe(90);
+
+    expect(optimize(input(0)).chosenCe.length).toBe(6); // 0 冠位 → 没有免费位
+    // 冠位从者数再高, 免费位也不会超过 maxCes - ownSlots (10 - 6 = 4)
+    const capped = optimize(input(5));
+    expect(capped.chosenCe.length).toBe(10);
+    expect(capped.chosenCe.filter((c) => c.cost === 0).length).toBe(4);
+  });
+
 
   it("冠位助战位: 双助战叠加生效", () => {
     const pool = Array.from({ length: 6 }, (_, i) => svInfo(`从者${i}`, { cost: 3 }));

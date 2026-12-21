@@ -300,7 +300,7 @@ def parse_servant(wikitext):
         "traits": traits,
         "hasCostume": has_costume,
     }
-    # 显式 COST 覆盖 (全游戏仅 玛修: COST=0, 所有形态不占 cost; 普通从者无此字段 -> 由稀有度推导)
+    # 显式 COST 覆盖 (玛修基础/常规形态 COST=0; 第二灵基家族形态另按各自 COST/稀有度处理)
     for blk in blocks:
         if blk.get("COST") is not None:
             m = re.search(r"(\d+)", blk["COST"])
@@ -506,6 +506,15 @@ def parse_servant_forms(wikitext, blocks):
                 and set(alt_traits) == main_traits
             ):
                 continue
+            # 第二灵基家族自身可能有不同稀有度/COST (如玛修 Paladin 为 5★ COST 16)
+            alt_cost = None
+            m_cost = re.search(r"(\d+)", str(alt.get("COST", "")))
+            if m_cost:
+                alt_cost = int(m_cost.group(1))
+            else:
+                m_rarity = re.search(r"(\d)", str(alt.get("稀有度", "")))
+                if m_rarity:
+                    alt_cost = {1: 3, 2: 4, 3: 7, 4: 12, 5: 16}.get(int(m_rarity.group(1)))
             # 该家族可切换形态 = 其立绘名单 (Paladin / 常夏的泳装Ver.03 / ...)
             seen = set()
             k = 1
@@ -523,6 +532,7 @@ def parse_servant_forms(wikitext, blocks):
                     "gender": alt.get("性别", "").strip(),
                     "subAttr": alt.get("副属性", "").strip(),
                     "traits": list(alt_traits),
+                    **({"cost": alt_cost} if alt_cost is not None else {}),
                 })
     return forms
 

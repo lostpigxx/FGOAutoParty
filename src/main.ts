@@ -38,6 +38,8 @@ const state = {
   costLimit: 116,
   ownSlots: 5,
   maxCes: 5,
+  /** 冠位战从者数: 每位提供 1 个免费礼装位 (不超过 maxCes - ownSlots) */
+  grandServants: 0,
   includeSupport: true,
   supportMode: "auto" as string,
   /** 冠位助战礼装 (第二助战位, 默认无) */
@@ -81,6 +83,18 @@ const $ = <T extends HTMLElement>(id: string): T => {
 function svAvatarSrc(title: string): string {
   const no = servantsByTitle.get(title)?.collectionNo;
   return `data/sv-avatar/${no ? no : encodeURIComponent(title)}.png`;
+}
+
+/**
+ * 职阶图标: Mooncell 官方职阶图标 (金卡 4-5★ / 银卡 3★ / 铜卡 1-2★);
+ * UnBeast 复用 Beast 图标, 未知职阶回退为纯文字
+ */
+const CLASS_ICON_ALIAS: Record<string, string> = { UnBeast: "Beast" };
+function classIconSrc(className: string, rarity: number): string {
+  const name = CLASS_ICON_ALIAS[className] ?? className;
+  if (!/^[A-Za-z0-9]+$/.test(name)) return "";
+  const tier = rarity >= 4 ? "gold" : rarity === 3 ? "silver" : "bronze";
+  return `data/class-icon/${tier}/${name}.png`;
 }
 
 /** 礼装卡面: 优先 webp (体积小), 新抓取尚未转换时回退 png, 都没有则隐藏/移除 */
@@ -218,6 +232,7 @@ function renderServantList() {
       const info = svInfoWithExtra(s.title);
       const badges = traitBadges(info);
       const isLocked = state.locked.includes(s.title);
+      const classIcon = classIconSrc(s.className, s.rarity);
       const formSel = s.forms?.length
         ? `<select class="form-sel" data-title="${esc(s.title)}" title="战斗形象：特性随形象变化的从者（如 U－奥尔加玛丽形象3 为善/活在当下的人类）。自动=搜索所有形态、按全队礼装取最优并提示建议形态；也可手动锁定">
             <option value="" ${state.formSel.has(s.title) ? "" : "selected"}>形态·自动</option>
@@ -229,9 +244,11 @@ function renderServantList() {
         <img class="sv-avatar" src="${svAvatarSrc(s.title)}" alt="" loading="lazy" onerror="this.style.display='none'" />
         <div class="sv-line1">
           <span class="sv-title">${esc(s.title)}</span>
-          <span class="sv-class">${esc(s.className)}</span>
         </div>
-        ${badges.length ? `<div class="sv-traits">${badges.map(esc).join(" / ")}</div>` : ""}
+        <div class="sv-line2">
+          <span class="sv-class">${classIcon ? `<img class="class-icon" src="${classIcon}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ""}${esc(s.className)}</span>
+        </div>
+        <div class="sv-line3 sv-traits">${badges.length ? badges.map(esc).join(" / ") : "—"}</div>
         ${formSel}
         <div class="sv-actions">
           ${s.hasCostume
@@ -261,21 +278,51 @@ function renderServantList() {
 // 渲染: 助战礼装选项
 // ---------------------------------------------------------------------------
 
+/** 20% 礼装里按属性/性别/副属性判定的特性 (用于把属性加成排成一组) */
+const ATTR_20_TRAITS = new Set(["星", "恶", "中立", "秩序·善", "秩序的女性", "混沌且七骑士"]);
+
 function renderSupportOptions() {
-  const options = supportCeOptions(catalog);
-  const optHtml = [
-    `<option value="auto">自动选最优</option>`,
-    `<option value="none">无</option>`,
-    ...options.map(
+  const optionGroup = (o: CeItem): number => {
+    if (o.bonus !== 20) return 0;
+    if (o.traits.length > 0 && o.traits.every((t) => CLASS_ORDER.includes(t))) return 1;
+    if (o.traits.some((t) => ATTR_20_TRAITS.has(t))) return 2;
+    return 3;
+  };
+  const ownedCeIds = new Set(state.ownedCes.keys());
+  const options = [...supportCeOptions(catalog)]
+    .filter((o) => ownedCeIds.has(o.id))
+    .sort((a, b) => a.bonus - b.bonus || optionGroup(a) - optionGroup(b));
+  const five = options.find((o) => o.bonus === 5);
+  // 5% 的礼装只保留一个选项 (同加成同效果); 其余选项按羁绊加成升序
+  const displayOptions = options.filter(
+    (o, i) => o.bonus !== 5 || options.findIndex((x) => x.bonus === 5) === i,
+  );
+  const optionHtml = displayOptions
+    .map(
       (o) =>
         `<option value="${esc(o.key)}">${esc(o.label)} · ${esc(traitText(o.traits))} · cost ${o.cost}</option>`,
-    ),
-  ].join("");
+    )
+    .join("");
+  const auto = `<option value="auto">自动选最优</option>`;
+  const none = `<option value="none">无</option>`;
+  const blackGrail = `<option value="blackgrail">黑杯 / 其他 · 0% 羁绊加成</option>`;
   const sel = $<HTMLSelectElement>("supportCeMode");
-  sel.innerHTML = optHtml;
-  sel.value = state.supportMode;
+  sel.innerHTML = auto + blackGrail + optionHtml;
   const sel2 = $<HTMLSelectElement>("supportCeMode2");
-  sel2.innerHTML = optHtml;
+  sel2.innerHTML = auto + none + optionHtml;
+  // 兼容旧配置里选中的其他 5% 选项: 归一到保留下来的那一张; 不在持有池中的选择回退为 0%
+  const normalizeMode = (mode: string, allowBlackGrail: boolean): string => {
+    if (mode === "auto") return mode;
+    if (mode === "none") return allowBlackGrail ? "blackgrail" : "none";
+    if (allowBlackGrail && mode === "blackgrail") return mode;
+    if (displayOptions.some((o) => o.key === mode)) return mode;
+    const old = options.find((o) => o.key === mode);
+    if (old?.bonus === 5 && five) return five.key;
+    return allowBlackGrail ? "blackgrail" : "none";
+  };
+  state.supportMode = normalizeMode(state.supportMode, true);
+  state.supportMode2 = normalizeMode(state.supportMode2, false);
+  sel.value = state.supportMode;
   sel2.value = state.supportMode2;
 }
 
@@ -302,10 +349,10 @@ function renderClassChips() {
   el.innerHTML =
     `<button type="button" class="trait-chip ${allActive ? "active" : ""}" data-class="" aria-pressed="${allActive}">全部</button>` +
     classes
-      .map(
-        (c) =>
-          `<button type="button" class="trait-chip ${state.classFilter.has(c) ? "active" : ""}" data-class="${escAttr(c)}" aria-pressed="${state.classFilter.has(c)}">${esc(c)}</button>`,
-      )
+      .map((c) => {
+        const icon = classIconSrc(c, 5);
+        return `<button type="button" class="trait-chip class-chip ${state.classFilter.has(c) ? "active" : ""}" data-class="${escAttr(c)}" aria-pressed="${state.classFilter.has(c)}">${icon ? `<img class="class-chip-icon" src="${icon}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ""}${esc(c)}</button>`;
+      })
       .join("");
 }
 
@@ -412,6 +459,7 @@ function currentSettings() {
     costLimit: state.costLimit,
     ownSlots: state.ownSlots,
     maxCes: state.maxCes,
+    grandServants: state.grandServants,
     includeSupport: state.includeSupport,
     supportMode: state.supportMode,
     supportMode2: state.supportMode2,
@@ -564,6 +612,7 @@ function applyParsed(p: ParsedConfig) {
   state.costLimit = p.settings.costLimit;
   state.ownSlots = p.settings.ownSlots;
   state.maxCes = p.settings.maxCes;
+  state.grandServants = p.settings.grandServants;
   state.includeSupport = p.settings.includeSupport;
   state.supportMode = p.settings.supportMode;
   state.supportMode2 = p.settings.supportMode2;
@@ -598,12 +647,21 @@ function applyParsed(p: ParsedConfig) {
   syncSettingsInputs();
   renderClassChips();
   renderTraitChips();
+  renderSupportOptions();
+}
+
+function renderGrandFreeTip() {
+  const el = $<HTMLSpanElement>("grandFreeTip");
+  const free = Math.min(state.grandServants, Math.max(0, state.maxCes - state.ownSlots));
+  const normal = Math.min(state.maxCes, state.ownSlots);
+  el.textContent = `${normal} 张普通礼装 + ${free} 张冠位 0 cost 礼装`;
 }
 
 function syncSettingsInputs() {
   $<HTMLInputElement>("costLimit").value = String(state.costLimit);
   $<HTMLInputElement>("ownSlots").value = String(state.ownSlots);
   $<HTMLInputElement>("maxCes").value = String(state.maxCes);
+  $<HTMLInputElement>("grandServants").value = String(state.grandServants);
   $<HTMLInputElement>("includeSupport").checked = state.includeSupport;
   $<HTMLSelectElement>("supportCeMode").value = state.supportMode;
   $<HTMLSelectElement>("supportCeMode2").value = state.supportMode2;
@@ -613,6 +671,7 @@ function syncSettingsInputs() {
   document.querySelectorAll<HTMLInputElement>(".rarityFilter").forEach((cb) => {
     cb.checked = state.rarityFilter.has(cb.value);
   });
+  renderGrandFreeTip();
 }
 
 function newSlotId(): string {
@@ -658,6 +717,7 @@ function defaultSlotConfig(): PersistedConfig {
       costLimit: 116,
       ownSlots: 5,
       maxCes: 5,
+      grandServants: 0,
       includeSupport: true,
       supportMode: "auto",
       supportMode2: "none",
@@ -1119,7 +1179,57 @@ function bindChoiceModal() {
     if (e.target === modal) finish("cancel");
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !modal.hidden) finish("cancel");
+    if (e.key === "Escape" && !modal.hidden) {
+      finish("cancel");
+      e.stopImmediatePropagation();
+    }
+  });
+}
+
+// ---- 配置弹窗 (礼装 / 从者) ----
+
+let lastModalTrigger: HTMLElement | null = null;
+
+function openConfigModal(modal: HTMLDivElement) {
+  lastModalTrigger =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  modal.hidden = false;
+  document.body.classList.add("modal-open");
+  const focusTarget =
+    modal.id === "svConfigModal"
+      ? modal.querySelector<HTMLElement>("#svSearch")
+      : modal.querySelector<HTMLElement>(".config-modal-close");
+  focusTarget?.focus();
+}
+
+function closeConfigModal(modal: HTMLDivElement) {
+  if (modal.hidden) return;
+  modal.hidden = true;
+  const ceModal = document.getElementById("ceConfigModal") as HTMLDivElement | null;
+  const svModal = document.getElementById("svConfigModal") as HTMLDivElement | null;
+  if (!ceModal?.hidden || !svModal?.hidden) return;
+  document.body.classList.remove("modal-open");
+  lastModalTrigger?.focus();
+  lastModalTrigger = null;
+}
+
+function bindConfigModals() {
+  const ceModal = $<HTMLDivElement>("ceConfigModal");
+  const svModal = $<HTMLDivElement>("svConfigModal");
+  $<HTMLButtonElement>("openCeConfig").addEventListener("click", () => openConfigModal(ceModal));
+  $<HTMLButtonElement>("openSvConfig").addEventListener("click", () => openConfigModal(svModal));
+  for (const modal of [ceModal, svModal]) {
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeConfigModal(modal);
+    });
+    modal.querySelectorAll<HTMLButtonElement>(".config-modal-close").forEach((btn) => {
+      btn.addEventListener("click", () => closeConfigModal(modal));
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!ceModal.hidden) closeConfigModal(ceModal);
+    if (!svModal.hidden) closeConfigModal(svModal);
   });
 }
 
@@ -1202,6 +1312,7 @@ function bindConfigButtons() {
     state.costLimit = 116;
     state.ownSlots = 5;
     state.maxCes = 5;
+    state.grandServants = 0;
     state.includeSupport = true;
     state.supportMode = "auto";
     state.supportMode2 = "none";
@@ -1505,7 +1616,7 @@ function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
   const needed = state.ownSlots - locked.length;
   if (freePool.length < needed) {
     if (state.ownedSv.size === 0) {
-      resultEl.innerHTML = `<div class="error-box">尚未选择任何持有从者：请在上方「从者」面板勾选你拥有的从者（可用「全选」或按职阶/特性筛选后「清空」）。</div>`;
+      resultEl.innerHTML = `<div class="error-box">尚未选择任何持有从者：请点击「配置从者」打开弹窗勾选你拥有的从者（可用「全选」或按职阶/特性筛选后「清空」）。</div>`;
     } else if (
       filters.classes.size > 0 ||
       filters.traits.size > 0 ||
@@ -1513,7 +1624,7 @@ function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
     ) {
       resultEl.innerHTML = `<div class="error-box">可用从者不足：当前筛选（职阶/特性/稀有度）后只剩 ${freePool.length} 名可补位，还需要 ${needed} 名。请放宽筛选、减少上阵人数或锁定更多从者。</div>`;
     } else {
-      resultEl.innerHTML = `<div class="error-box">持有从者数量不足：已选 ${state.ownedSv.size} 名，还需要 ${needed} 名可补位。请在上方「从者」面板勾选更多从者。</div>`;
+      resultEl.innerHTML = `<div class="error-box">持有从者数量不足：已选 ${state.ownedSv.size} 名，还需要 ${needed} 名可补位。请点击「配置从者」勾选更多从者。</div>`;
     }
     invalidatePendingCalc();
     persist();
@@ -1535,27 +1646,27 @@ function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
   }
 
   const ceItems = toCeItems(ownedCes);
-  const supportOptions = supportCeOptions(catalog);
-  // 自动选最优时只考虑自己持有的礼装 (借得到才算数); 手动指定某张时保持全部可选
+  // 助战礼装池 = 当前配置里勾选持有的礼装池
   const ownedCeIdSet = new Set(state.ownedCes.keys());
-  const autoSupported = supportOptions.filter((o) => ownedCeIdSet.has(o.id));
+  const supportOptions = supportCeOptions(catalog).filter((o) => ownedCeIdSet.has(o.id));
   const supportSel =
     state.supportMode === "none"
       ? []
       : state.supportMode === "auto"
-        ? autoSupported
+        ? supportOptions
         : supportOptions.filter((o) => o.key === state.supportMode);
   const supportSel2 =
     state.supportMode2 === "none"
       ? []
       : state.supportMode2 === "auto"
-        ? autoSupported
+        ? supportOptions
         : supportOptions.filter((o) => o.key === state.supportMode2);
 
   const input: OptimizeInput = {
     costLimit: state.costLimit,
     ownSlots: state.ownSlots,
     maxCes: state.maxCes,
+    grandServants: state.grandServants,
     includeSupport: state.includeSupport,
     supportOptions: supportSel,
     supportOptions2: supportSel2,
@@ -1701,7 +1812,7 @@ function renderTeam(r: OptimizeResult): string {
         : "";
     return `<div class="slot">
       <div class="pos">${pos}${slot.locked ? ` <span class="locked-tag">· 锁定</span> <button class="unlock-slot" data-title="${esc(sv.name)}" title="快速取消锁定（该从者将不再强制上阵）">取消锁定</button>` : ""}</div>
-      <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在从者面板重新勾选）">移除持有</button>`}</div>
+      <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在「配置从者」弹窗重新勾选）">移除持有</button>`}</div>
       <div class="sv-traits">${badges.length ? badges.map(esc).join(" / ") : "—"}</div>
       <div class="bonus">该从者全队加成 +${round(slot.partyBonus)}%</div>
       ${formTip}
@@ -1839,6 +1950,11 @@ function readIntInput(el: HTMLInputElement, min: number, max: number): number | 
 // ---------------------------------------------------------------------------
 
 function bindEvents() {
+  const syncCeCapToSlots = () => {
+    state.maxCes = Math.min(18, state.ownSlots + state.grandServants);
+    $<HTMLInputElement>("maxCes").value = String(state.maxCes);
+    renderGrandFreeTip();
+  };
   $<HTMLInputElement>("costLimit").addEventListener("input", (e) => {
     const v = readIntInput(e.target as HTMLInputElement, 1, 999);
     if (v === null) return;
@@ -1846,16 +1962,25 @@ function bindEvents() {
     recalc();
   });
   $<HTMLInputElement>("ownSlots").addEventListener("input", (e) => {
-    const v = readIntInput(e.target as HTMLInputElement, 1, 5);
+    const v = readIntInput(e.target as HTMLInputElement, 1, 6);
     if (v === null) return;
     state.ownSlots = v;
+    syncCeCapToSlots();
     renderServantList();
     recalc();
   });
   $<HTMLInputElement>("maxCes").addEventListener("input", (e) => {
-    const v = readIntInput(e.target as HTMLInputElement, 0, 6);
+    const v = readIntInput(e.target as HTMLInputElement, 0, 18);
     if (v === null) return;
     state.maxCes = v;
+    renderGrandFreeTip();
+    recalc();
+  });
+  $<HTMLInputElement>("grandServants").addEventListener("input", (e) => {
+    const v = readIntInput(e.target as HTMLInputElement, 0, 6);
+    if (v === null) return;
+    state.grandServants = v;
+    syncCeCapToSlots();
     recalc();
   });
   $<HTMLInputElement>("costLimit").addEventListener("blur", (e) => {
@@ -1867,19 +1992,23 @@ function bindEvents() {
   $<HTMLInputElement>("maxCes").addEventListener("blur", (e) => {
     (e.target as HTMLInputElement).value = String(state.maxCes);
   });
-  const applyPreset = (own: number, ces: number, sup2: string, msg: string) => {
+  $<HTMLInputElement>("grandServants").addEventListener("blur", (e) => {
+    (e.target as HTMLInputElement).value = String(state.grandServants);
+  });
+  const applyPreset = (own: number, ces: number, sup2: string, grand: number, msg: string) => {
     state.ownSlots = own;
     state.maxCes = ces;
     state.supportMode2 = sup2;
+    state.grandServants = grand;
     syncSettingsInputs();
     recalc();
     hint(msg);
   };
   $<HTMLButtonElement>("presetCrown").addEventListener("click", () =>
-    applyPreset(5, 6, "auto", "冠位战模式：上阵 5 / 礼装 6（第 6 张免费）/ 冠位助战自动选最优"),
+    applyPreset(5, 6, "auto", 1, "冠位战模式：上阵 5 / 礼装 6（第 6 张免费）/ 冠位从者数 1 / 冠位助战自动选最优"),
   );
   $<HTMLButtonElement>("presetNormal").addEventListener("click", () =>
-    applyPreset(5, 5, "none", "普通模式：上阵 5 / 礼装 5 / 冠位助战无"),
+    applyPreset(5, 5, "none", 0, "普通模式：上阵 5 / 礼装 5 / 冠位从者数 0 / 冠位助战无"),
   );
   $<HTMLInputElement>("includeSupport").addEventListener("change", (e) => {
     state.includeSupport = (e.target as HTMLInputElement).checked;
@@ -1935,11 +2064,13 @@ function bindEvents() {
       state.ownedCes.set(c.id, true); // 默认满破
     }
     renderCeList();
+    renderSupportOptions();
     recalc();
   });
   $<HTMLButtonElement>("ceSelectNone").addEventListener("click", () => {
     for (const c of visibleCes()) state.ownedCes.delete(c.id);
     renderCeList();
+    renderSupportOptions();
     recalc();
   });
 
@@ -1951,6 +2082,7 @@ function bindEvents() {
       if ((t as HTMLInputElement).checked) state.ownedCes.set(id, true); // 勾选即满破
       else state.ownedCes.delete(id);
       renderCeList();
+      renderSupportOptions();
       recalc();
     }
   });
@@ -1976,7 +2108,10 @@ function bindEvents() {
     if (e.target === artModal) artModal.hidden = true;
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !artModal.hidden) artModal.hidden = true;
+    if (e.key === "Escape" && !artModal.hidden) {
+      artModal.hidden = true;
+      e.stopImmediatePropagation();
+    }
   });
 
   // 事件委托: 从者列表
@@ -2073,7 +2208,7 @@ function bindEvents() {
       state.ownedSv.delete(title);
       renderServantList();
       recalc();
-      hint(`已移除持有「${title}」，可到从者面板重新勾选`);
+      hint(`已移除持有「${title}」，可到「配置从者」弹窗重新勾选`);
       return;
     }
     const ul = t.closest("button.unlock-slot");
@@ -2179,6 +2314,7 @@ async function main() {
     bindRefreshButton();
     bindSlotButtons();
     bindConfigButtons();
+    bindConfigModals();
     bindStorageSync();
     void loadDataStatus();
     recalcNow();

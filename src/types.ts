@@ -39,6 +39,8 @@ export interface ServantForm {
   subAttr: string;
   /** 该形态下的特性列表 */
   traits: string[];
+  /** 该战斗形象单独的 COST 覆盖 (如玛修 Paladin 为 5★ COST 16); 缺省继承从者基础 COST */
+  cost?: number;
 }
 
 /** 从者 (爬取自 Mooncell 基础数值模板) */

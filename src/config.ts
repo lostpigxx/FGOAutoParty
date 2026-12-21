@@ -12,6 +12,8 @@ export interface PersistedConfig {
     ownSlots: number;
     /** 最多装备的礼装数 (卡 cost 时可减少, 让更多高星从者上阵) */
     maxCes: number;
+    /** 冠位战从者数: 每位冠位从者提供 1 个免费礼装位 (受 maxCes-ownSlots 限制) */
+    grandServants: number;
     includeSupport: boolean;
     supportMode: string;
     /** 冠位助战礼装 (第二助战位): none/auto/礼装key */
@@ -177,8 +179,9 @@ export function parseConfig(
 
     const settings = {
       costLimit: clampInt(raw.settings?.costLimit, 1, 999, 116),
-      ownSlots: clampInt(raw.settings?.ownSlots, 1, 5, 5),
-      maxCes: clampInt(raw.settings?.maxCes, 0, 6, 5),
+      ownSlots: clampInt(raw.settings?.ownSlots, 1, 6, 5),
+      maxCes: clampInt(raw.settings?.maxCes, 0, 18, 5),
+      grandServants: clampInt(raw.settings?.grandServants, 0, 6, 0),
       includeSupport: raw.settings?.includeSupport !== false,
       supportMode: typeof raw.settings?.supportMode === "string" ? raw.settings.supportMode : "auto",
       supportMode2: typeof raw.settings?.supportMode2 === "string" ? raw.settings.supportMode2 : "none",

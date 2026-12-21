@@ -7,6 +7,26 @@ async function waitApp(page: Page) {
   await expect(page.locator("#result")).not.toContainText("加载数据中");
 }
 
+async function openCeConfig(page: Page) {
+  await page.click("#openCeConfig");
+  await expect(page.locator("#ceConfigModal")).toBeVisible();
+}
+
+async function closeCeConfig(page: Page) {
+  await page.click("#ceConfigModal .config-modal-close");
+  await expect(page.locator("#ceConfigModal")).toBeHidden();
+}
+
+async function openSvConfig(page: Page) {
+  await page.click("#openSvConfig");
+  await expect(page.locator("#svConfigModal")).toBeVisible();
+}
+
+async function closeSvConfig(page: Page) {
+  await page.click("#svConfigModal .config-modal-close");
+  await expect(page.locator("#svConfigModal")).toBeHidden();
+}
+
 /** 当前所有账号槽在 localStorage 里的 costLimit (按槽名) */
 async function storedCosts(page: Page): Promise<Record<string, number>> {
   return page.evaluate(() => {
@@ -140,8 +160,12 @@ test("佩戴礼装卡片布局、排序偏好与 Web Worker 计算", async ({ pa
 
   // 关闭自动计算, 批量勾选后再手动计算
   await page.uncheck("#autoCalc");
+  await openCeConfig(page);
   await page.click("#ceSelectAll");
+  await closeCeConfig(page);
+  await openSvConfig(page);
   await page.click("#svSelectAll");
+  await closeSvConfig(page);
   await page.click("#presetCrown");
   await page.click("#calcBtn");
   await expect(page.locator("#result .eq-item").first()).toBeVisible({ timeout: 30_000 });
@@ -192,6 +216,58 @@ test("佩戴礼装卡片布局、排序偏好与 Web Worker 计算", async ({ pa
     return names.join("\u0000") === [...names].sort((a, b) => a.localeCompare(b, "zh-Hans-CN")).join("\u0000");
   });
   expect(sortedByName).toBe(true);
+});
+
+test("礼装与从者配置在弹窗中打开 / 关闭", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+
+  await expect(page.locator("#ceConfigModal")).toBeHidden();
+  await expect(page.locator("#svConfigModal")).toBeHidden();
+  await expect(page.locator("#ceList")).toBeHidden();
+  await expect(page.locator("#svList")).toBeHidden();
+
+  // 卡面大图弹窗叠在礼装配置弹窗之上, Escape 先关注卡面弹窗
+  await openCeConfig(page);
+  await expect(page.locator("#ceList")).toBeVisible();
+  await page.locator("#ceList img.ce-art").first().click();
+  await expect(page.locator("#artModal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#artModal")).toBeHidden();
+  await expect(page.locator("#ceConfigModal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#ceConfigModal")).toBeHidden();
+
+  // 从者弹窗打开后聚焦搜索框, 关闭按钮与遮罩都能关闭
+  await openSvConfig(page);
+  await expect(page.locator("#svList")).toBeVisible();
+  await expect(page.locator("#svSearch")).toBeFocused();
+  await expect(page.locator("#svConfigModal .sv-tip")).toContainText(
+    "未拥有或已满羁绊的从者",
+  );
+  await expect(page.locator("#svConfigModal .sv-toolbar")).toBeVisible();
+  const classIcon = page.locator("#svList .class-icon").first();
+  await expect(classIcon).toBeVisible();
+  await expect
+    .poll(() => classIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(
+    page.locator('#svList .sv-row[data-title="U－奥尔加玛丽"] .class-icon'),
+  ).toHaveAttribute("src", /\/Beast\.png$/);
+  const chipIcon = page.locator("#classFilter .class-chip-icon").first();
+  await expect(chipIcon).toBeVisible();
+  await expect
+    .poll(() => chipIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const firstRow = page.locator("#svList .sv-row").first();
+  await expect(firstRow.locator(".sv-line1")).toBeVisible();
+  await expect(firstRow.locator(".sv-line2")).toBeVisible();
+  await expect(firstRow.locator(".sv-line3")).toBeVisible();
+  await closeSvConfig(page);
+
+  await openSvConfig(page);
+  await page.locator("#svConfigModal").click({ position: { x: 5, y: 5 } });
+  await expect(page.locator("#svConfigModal")).toBeHidden();
 });
 
 test("分享链接导入默认新建账号槽, 不覆盖当前账号", async ({ page, context }) => {
@@ -271,10 +347,125 @@ test("数字输入边界: maxCes 可设为 0, 清空不会写成旧默认值 113
   await expect(page.locator("#costLimit")).toHaveValue("116");
 });
 
+test("冠位从者数: 模式预设 1 / 0, 联动礼装数上限并支持手动修改", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  await expect(page.locator(".field-stack")).toHaveCount(4);
+  await expect(page.locator(".field-stack:has(#maxCes) #grandFreeTip")).toHaveCount(1);
+  await expect(page.locator(".field-stack:has(#grandServants) #grandNote")).toHaveCount(1);
+  await expect(page.locator("#grandNote")).toContainText("终章柱子战等可编入多个冠位从者");
+  await expect(page.locator("#grandNote")).not.toContainText("6 冠位就填 6");
+  await expect(page.locator(".preset-row .preset-label")).toHaveText("快捷选择");
+  await expect(page.locator("#grandFreeTip")).toHaveText("5 张普通礼装 + 0 张冠位 0 cost 礼装");
+  const boxes = await page.locator(".field-stack input[type=number]").evaluateAll((els) =>
+    els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) };
+    }),
+  );
+  expect(new Set(boxes.map((b) => `${b.left}-${b.right}`)).size).toBe(1);
+  expect(new Set(boxes.map((b) => b.top)).size).toBe(4);
+  const maxTip = await page.locator("#grandFreeTip").boundingBox();
+  const maxInput = await page.locator("#maxCes").boundingBox();
+  expect(maxTip!.x).toBeGreaterThan(maxInput!.x + maxInput!.width);
+
+  await page.click("#presetCrown");
+  await expect(page.locator("#grandServants")).toHaveValue("1");
+  await expect(page.locator("#maxCes")).toHaveValue("6");
+  await expect(page.locator("#grandFreeTip")).toHaveText("5 张普通礼装 + 1 张冠位 0 cost 礼装");
+  await page.click("#presetNormal");
+  await expect(page.locator("#grandServants")).toHaveValue("0");
+  await expect(page.locator("#maxCes")).toHaveValue("5");
+  await expect(page.locator("#grandFreeTip")).toHaveText("5 张普通礼装 + 0 张冠位 0 cost 礼装");
+
+  await page.fill("#ownSlots", "6");
+  await expect(page.locator("#maxCes")).toHaveValue("6");
+  await page.fill("#grandServants", "6");
+  await expect(page.locator("#maxCes")).toHaveValue("12");
+  await expect(page.locator("#grandFreeTip")).toHaveText("6 张普通礼装 + 6 张冠位 0 cost 礼装");
+  await expect(page.locator("#ownSlots")).toHaveValue("6");
+  await expect(page.locator("#maxCes")).toHaveValue("12");
+  await expect(page.locator("#grandServants")).toHaveValue("6");
+  await expect.poll(async () => (await activeSlotSettings(page))?.grandServants).toBe(6);
+  await expect.poll(async () => (await activeSlotSettings(page))?.maxCes).toBe(12);
+
+  await page.fill("#maxCes", "18"); // 仍可手动修改
+  await expect(page.locator("#maxCes")).toHaveValue("18");
+  await page.fill("#grandServants", "5"); // 修改冠位从者数后自动联动
+  await expect(page.locator("#maxCes")).toHaveValue("11");
+  await expect(page.locator("#grandFreeTip")).toHaveText("6 张普通礼装 + 5 张冠位 0 cost 礼装");
+  await page.fill("#ownSlots", "5");
+  await expect(page.locator("#maxCes")).toHaveValue("10");
+  await expect(page.locator("#grandFreeTip")).toHaveText("5 张普通礼装 + 5 张冠位 0 cost 礼装");
+});
+
+test("助战礼装: 仅当前持有池, 按羁绊加成升序, 5% 合并, 常规增加黑杯 0%", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  // 默认未持有任何礼装: 助战下拉只剩控制项 (常规多一个黑杯 0% 选项)
+  expect(await page.locator("#supportCeMode option").allTextContents()).toEqual([
+    "自动选最优",
+    "黑杯 / 其他 · 0% 羁绊加成",
+  ]);
+  expect(await page.locator("#supportCeMode2 option").allTextContents()).toEqual([
+    "自动选最优",
+    "无",
+  ]);
+
+  await openCeConfig(page);
+  await page.click("#ceSelectAll");
+  await closeCeConfig(page);
+  const bonusOf = (text: string): number | null => {
+    if (text.includes("0% 羁绊加成")) return 0;
+    const m = text.match(/\+(\d+)%/);
+    return m ? Number(m[1]) : null;
+  };
+  const texts = await page.locator("#supportCeMode option").allTextContents();
+  const crownTexts = await page.locator("#supportCeMode2 option").allTextContents();
+  const bonuses = texts.map(bonusOf).filter((b): b is number => b !== null);
+  const crownBonuses = crownTexts.map(bonusOf).filter((b): b is number => b !== null);
+  expect(bonuses).toEqual([...bonuses].sort((a, b) => a - b));
+  expect(crownBonuses).toEqual([...crownBonuses].sort((a, b) => a - b));
+  expect(bonuses.filter((b) => b === 5)).toHaveLength(1);
+  expect(crownBonuses.filter((b) => b === 5)).toHaveLength(1);
+  expect(texts).toContain("黑杯 / 其他 · 0% 羁绊加成");
+  expect(crownTexts).not.toContain("黑杯 / 其他 · 0% 羁绊加成");
+  expect(bonuses[0]).toBe(0);
+
+  const classNames = new Set(["Saber", "Archer", "Lancer", "Rider", "Caster", "Assassin", "Berserker"]);
+  const attrTraits = new Set(["星", "恶", "中立", "秩序·善", "秩序的女性", "混沌且七骑士", "星 或 恶"]);
+  for (const list of [texts, crownTexts]) {
+    const twenty = list.filter((t) => t.includes("+20%"));
+    const traitOf = (t: string) => t.split(" · ")[1] ?? "";
+    const classIdx = twenty.flatMap((t, i) => (classNames.has(traitOf(t)) ? [i] : []));
+    const attrIdx = twenty.flatMap((t, i) => (attrTraits.has(traitOf(t)) ? [i] : []));
+    expect(classIdx).toHaveLength(4);
+    expect(attrIdx).toHaveLength(5);
+    expect(classIdx[classIdx.length - 1]).toBeLessThan(attrIdx[0]);
+    expect(classIdx.every((v, i) => i === 0 || v === classIdx[i - 1] + 1)).toBe(true);
+    expect(attrIdx.every((v, i) => i === 0 || v === attrIdx[i - 1] + 1)).toBe(true);
+  }
+
+  // 取消持有后立刻从助战池中移除
+  await openCeConfig(page);
+  await page
+    .locator("#ceList .ce-row")
+    .filter({ hasText: "军火经销商" })
+    .locator(".ce-owned")
+    .uncheck();
+  await closeCeConfig(page);
+  expect(
+    (await page.locator("#supportCeMode option").allTextContents()).filter((t) =>
+      t.includes("· Assassin ·"),
+    ),
+  ).toHaveLength(0);
+});
+
 test("礼装只包含 5★, 全选 / 清空作用于当前列表", async ({ page }) => {
   await page.goto("/");
   await waitApp(page);
 
+  await openCeConfig(page);
   const visible = await page.locator("#ceList .ce-row").count();
   expect(visible).toBeGreaterThan(0);
   await expect(page.locator("#ceList .ce-name", { hasText: "★4" })).toHaveCount(0);
@@ -282,6 +473,7 @@ test("礼装只包含 5★, 全选 / 清空作用于当前列表", async ({ page
   await expect.poll(async () => (await activeSlotConfig(page))?.ownedCes.length).toBe(visible);
   await page.click("#ceSelectNone");
   await expect.poll(async () => (await activeSlotConfig(page))?.ownedCes.length).toBe(0);
+  await closeCeConfig(page);
 });
 
 test("损坏的配置槽索引会备份并提示", async ({ page }) => {
