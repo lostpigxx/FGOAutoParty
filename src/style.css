@@ -261,6 +261,30 @@ details ul { padding-left: 18px; line-height: 1.7; }
 .sv-default-note { color: var(--dim); font-size: 12px; font-weight: 400; }
 .sv-bulk-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sv-toolbar .meta, .sv-search-row .meta, .sv-filter-head .meta { margin: 0; font-size: 12px; color: var(--dim); }
+.sv-hide-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card2);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.sv-hide-toggle:hover { border-color: var(--accent2); }
+.sv-hide-toggle:has(input:checked) { border-color: var(--accent2); color: var(--accent2); }
+.sv-hide-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent2);
+  cursor: pointer;
+}
 .sv-tip {
   margin: 0 0 10px;
   padding: 6px 10px;

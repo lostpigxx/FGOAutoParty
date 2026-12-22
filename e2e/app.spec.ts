@@ -270,6 +270,56 @@ test("礼装与从者配置在弹窗中打开 / 关闭", async ({ page }) => {
   await expect(page.locator("#svConfigModal")).toBeHidden();
 });
 
+test("从者列表: 隐藏未勾选开关", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  await openSvConfig(page);
+  const allRows = page.locator("#svList .sv-row");
+  expect(await allRows.count()).toBeGreaterThan(100);
+  const hide = page.locator("#svHideUnowned");
+  await expect(hide).not.toBeChecked();
+
+  // 勾选玛修
+  await page.fill("#svSearch", "玛修");
+  const row = page.locator('#svList .sv-row[data-title="玛修·基列莱特"]');
+  await expect(row).toBeVisible();
+  await row.locator(".sv-owned").check();
+  await page.fill("#svSearch", "");
+
+  await hide.check();
+  await expect(page.locator("#svList .sv-row")).toHaveCount(1);
+  await expect(page.locator("#svList .sv-row")).toHaveAttribute(
+    "data-title",
+    "玛修·基列莱特",
+  );
+
+  // 刷新后开关状态和隐藏结果保持
+  await page.reload();
+  await waitApp(page);
+  await openSvConfig(page);
+  await expect(page.locator("#svHideUnowned")).toBeChecked();
+  await expect(page.locator("#svList .sv-row")).toHaveCount(1);
+
+  // 取消唯一的已勾选从者 → 立即隐藏
+  await page.locator('#svList .sv-row[data-title="玛修·基列莱特"] .sv-owned').click();
+  await expect(page.locator("#svList .sv-row")).toHaveCount(0);
+  await expect(page.locator("#svList")).toContainText("没有已勾选的从者");
+
+  // 关闭开关恢复全部从者
+  await hide.uncheck();
+  await expect(page.locator("#svList .sv-row").first()).toBeVisible();
+  expect(await page.locator("#svList .sv-row").count()).toBeGreaterThan(100);
+
+  // 隐藏未勾选不影响「全选」的作用范围: 全选后原来的未勾选从者被选中并显示
+  await hide.check();
+  await expect(page.locator("#svList .sv-row")).toHaveCount(0);
+  await page.click("#svSelectAll");
+  await expect(page.locator("#svList .sv-row").first()).toBeVisible();
+  expect(await page.locator("#svList .sv-row").count()).toBeGreaterThan(100);
+  await hide.uncheck();
+  await closeSvConfig(page);
+});
+
 test("分享链接导入默认新建账号槽, 不覆盖当前账号", async ({ page, context }) => {
   await page.goto("/");
   await waitApp(page);

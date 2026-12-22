@@ -27,6 +27,8 @@ export interface PersistedConfig {
     classFilter: string[];
     traitFilter: string[];
     rarityFilter: number[];
+    /** 从者列表隐藏未勾选「持有」的从者 */
+    hideUnchecked: boolean;
     /** 佩戴礼装列表排序: bonus=加成优先 / cost=Cost 优先 / name=名称 */
     ceSort: CeSortMode;
   };
@@ -199,6 +201,7 @@ export function parseConfig(
             .map(Number)
             .filter((x) => Number.isFinite(x) && [1, 2, 3, 4, 5].includes(x))
         : [1, 2, 3, 4, 5],
+      hideUnchecked: raw.settings?.hideUnchecked === true,
       ceSort: parseCeSort(raw.settings?.ceSort),
     };
 

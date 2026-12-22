@@ -112,7 +112,7 @@
         <summary>使用说明</summary>
         <ul>
           <li>点击上方「配置礼装 / 配置从者」按钮可在弹窗中配置持有礼装/从者、筛选与锁定；关闭弹窗后配置保留。</li>
-          <li>从者默认<strong>全不选</strong>，请勾选你<strong>拥有</strong>的从者；可用「全选 / 清空」按钮（作用于当前筛选结果），或先按职阶/特性筛选再勾选。未拥有或已满羁绊的从者可反选取消「持有」勾选，将其剔除计算。</li>
+          <li>从者默认<strong>全不选</strong>，请勾选你<strong>拥有</strong>的从者；可用「全选 / 清空」按钮（作用于当前筛选结果），或先按职阶/特性筛选再勾选。未拥有或已满羁绊的从者可反选取消「持有」勾选，将其剔除计算。开启<strong>隐藏未勾选</strong>后列表只显示已勾选「持有」的从者。</li>
           <li>勾选你<strong>拥有</strong>的 5★ 羁绊礼装（4★ 礼装已全部移除；每张礼装至多 1 张，勾选即视为<strong>满破</strong>）。</li>
           <li>「特性」类礼装（如 迦勒底之人）给<strong>全队符合该特性</strong>的从者加羁绊，因此带上更多符合特性的从者收益更高。</li>
           <li>「助战礼装」指好友放在助战位、你能借到的礼装；下拉只列出你在「配置礼装」中勾选持有的 <strong>5★ 满破</strong> 加成礼装（含满破午茶 +15%、满破午餐时光 +10% 与各特性礼装），按羁绊加成从低到高排序，5% 的选项只保留一个；20% 礼装中职阶加成的排在一起、属性加成的排在一起。常规助战礼装没有「无」选项，另有<strong>黑杯 / 其他 · 0% 羁绊加成</strong>选项；好友助战的从者与礼装 <strong>不计入你的 Cost 上限</strong>。</li>
@@ -189,6 +189,9 @@
               <label><input type="checkbox" class="rarityFilter" value="1" checked />1★</label>
             </span>
             <span class="meta" title="取消全部稀有度勾选会视为不限制稀有度">（全不选 = 不限）</span>
+            <label class="sv-hide-toggle" title="开启后只显示已勾选「持有」的从者；取消勾选后会立即隐藏，关闭后显示全部">
+              <input type="checkbox" id="svHideUnowned" /> 隐藏未勾选
+            </label>
           </div>
           <div class="sv-filter-row">
             <div class="sv-filter-head">

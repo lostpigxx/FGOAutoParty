@@ -57,6 +57,8 @@ const state = {
   locked: [] as string[],
   extraTraits: new Map<string, string[]>(),
   svSearch: "",
+  /** 从者列表隐藏未勾选「持有」的从者 */
+  hideUnchecked: false,
   rarityFilter: new Set(["1", "2", "3", "4", "5"]),
   classFilter: new Set<string>(),
   traitFilter: new Set<string>(),
@@ -197,8 +199,8 @@ function renderCeList() {
 // 渲染: 从者列表
 // ---------------------------------------------------------------------------
 
-/** 当前筛选 + 搜索条件下的可见从者 */
-function visibleServants(): Servant[] {
+/** 当前筛选 + 搜索条件下的从者 (不含「隐藏未勾选」的显示开关) */
+function filteredServants(): Servant[] {
   const q = state.svSearch.trim().toLowerCase();
   const filters = currentViewFilters();
   return servants.filter((s) => {
@@ -207,6 +209,12 @@ function visibleServants(): Servant[] {
     const hay = `${s.title} ${s.name} ${s.className} ${s.traits.join(" ")}`.toLowerCase();
     return hay.includes(q);
   });
+}
+
+/** 实际渲染的从者列表: 可额外隐藏未勾选「持有」的从者 */
+function visibleServants(): Servant[] {
+  const list = filteredServants();
+  return state.hideUnchecked ? list.filter((s) => state.ownedSv.has(s.title)) : list;
 }
 
 function renderServantList() {
@@ -261,7 +269,13 @@ function renderServantList() {
       </div>`;
     }
   }
-  list.innerHTML = html || `<div class="meta">没有匹配的从者</div>`;
+  list.innerHTML =
+    html ||
+    `<div class="meta">${
+      state.hideUnchecked && state.ownedSv.size === 0
+        ? "没有已勾选的从者（关闭「隐藏未勾选」可查看全部）"
+        : "没有匹配的从者"
+    }</div>`;
 
   $<HTMLDivElement>("lockedBar").innerHTML =
     state.locked.length === 0
@@ -469,6 +483,7 @@ function currentSettings() {
     classFilter: [...state.classFilter],
     traitFilter: [...state.traitFilter],
     rarityFilter: [...state.rarityFilter].map((r) => Number(r)),
+    hideUnchecked: state.hideUnchecked,
     ceSort: state.ceSort,
   };
 }
@@ -622,6 +637,7 @@ function applyParsed(p: ParsedConfig) {
   state.classFilter = new Set(p.settings.classFilter);
   state.traitFilter = new Set(p.settings.traitFilter);
   state.rarityFilter = new Set(p.settings.rarityFilter.map(String));
+  state.hideUnchecked = p.settings.hideUnchecked;
   state.ceSort = p.settings.ceSort;
   // 剔除 <5% 鸡肋礼装 (目录未就绪时保留, boot 早期)
   // 持有即满破: 历史 false 归一为 true
@@ -668,6 +684,7 @@ function syncSettingsInputs() {
   $<HTMLInputElement>("autoPickFree").checked = state.autoPickFree;
   $<HTMLInputElement>("autoCalc").checked = state.autoCalc;
   $<HTMLInputElement>("deepSearch").checked = state.deepSearch;
+  $<HTMLInputElement>("svHideUnowned").checked = state.hideUnchecked;
   document.querySelectorAll<HTMLInputElement>(".rarityFilter").forEach((cb) => {
     cb.checked = state.rarityFilter.has(cb.value);
   });
@@ -727,6 +744,7 @@ function defaultSlotConfig(): PersistedConfig {
       classFilter: [],
       traitFilter: [],
       rarityFilter: [1, 2, 3, 4, 5],
+      hideUnchecked: false,
       ceSort: "bonus",
     },
     ownedCes: new Map(),
@@ -1322,6 +1340,7 @@ function bindConfigButtons() {
     state.classFilter = new Set();
     state.traitFilter = new Set();
     state.rarityFilter = new Set(["1", "2", "3", "4", "5"]);
+    state.hideUnchecked = false;
     state.ceSort = "bonus";
     const u = new URL(location.href);
     u.searchParams.delete("cfg");
@@ -2047,6 +2066,11 @@ function bindEvents() {
     state.svSearch = (e.target as HTMLInputElement).value;
     renderServantList();
   });
+  $<HTMLInputElement>("svHideUnowned").addEventListener("change", (e) => {
+    state.hideUnchecked = (e.target as HTMLInputElement).checked;
+    renderServantList();
+    persist();
+  });
   document.querySelectorAll<HTMLInputElement>(".rarityFilter").forEach((cb) => {
     cb.addEventListener("change", () => {
       state.rarityFilter = new Set(
@@ -2121,6 +2145,7 @@ function bindEvents() {
     if (t.classList.contains("sv-owned")) {
       if ((t as HTMLInputElement).checked) state.ownedSv.add(title);
       else state.ownedSv.delete(title);
+      if (state.hideUnchecked) renderServantList();
       recalc();
     } else if (t.classList.contains("sv-costume")) {
       // 灵衣勾选 (有灵衣的从者才显示; 默认勾上, 可反选国服未实装的)
@@ -2251,12 +2276,12 @@ function bindEvents() {
 
   // 从者: 全选 / 清空 (作用于当前筛选结果)
   $<HTMLButtonElement>("svSelectAll").addEventListener("click", () => {
-    for (const s of visibleServants()) state.ownedSv.add(s.title);
+    for (const s of filteredServants()) state.ownedSv.add(s.title);
     renderServantList();
     recalc();
   });
   $<HTMLButtonElement>("svSelectInvert").addEventListener("click", () => {
-    for (const s of visibleServants()) state.ownedSv.delete(s.title);
+    for (const s of filteredServants()) state.ownedSv.delete(s.title);
     renderServantList();
     recalc();
     hint("已清空当前筛选结果的持有勾选");

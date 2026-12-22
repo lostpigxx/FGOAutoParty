@@ -26,6 +26,7 @@ function baseInput(): ConfigInput {
       classFilter: ["Berserker"],
       traitFilter: ["混沌且七骑士"],
       rarityFilter: [1, 2, 3, 4, 5],
+      hideUnchecked: false,
       ceSort: "cost",
     },
     ownedCes: new Map([
@@ -50,6 +51,7 @@ describe("配置持久化", () => {
     expect(parsed.settings.supportMode).toBe("auto");
     expect(parsed.settings.classFilter).toEqual(["Berserker"]);
     expect(parsed.settings.traitFilter).toEqual(["混沌且七骑士"]);
+    expect(parsed.settings.hideUnchecked).toBe(false);
     expect(parsed.settings.ceSort).toBe("cost");
     expect(parsed.ownedCeIds.get("2509")).toBe(true);
     expect(parsed.ownedCeIds.get("2052")).toBe(false);
@@ -123,10 +125,12 @@ describe("配置持久化", () => {
     delete cfg.settings.ceSort;
     delete cfg.settings.autoCalc;
     delete cfg.settings.grandServants;
+    delete cfg.settings.hideUnchecked;
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
     expect(parsed.settings.autoCalc).toBe(true);
     expect(parsed.settings.maxCes).toBe(5);
     expect(parsed.settings.grandServants).toBe(0);
+    expect(parsed.settings.hideUnchecked).toBe(false);
     expect(parsed.settings.classFilter).toEqual([]);
     expect(parsed.settings.traitFilter).toEqual([]);
     expect(parsed.settings.rarityFilter).toEqual([1, 2, 3, 4, 5]);
