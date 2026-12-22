@@ -171,6 +171,17 @@ test("佩戴礼装卡片布局、排序偏好与 Web Worker 计算", async ({ pa
   await expect(page.locator("#result .eq-item").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#calcHint")).toHaveText("");
 
+  const resultSlots = page.locator("#result .team .slot:not(.support-slot)");
+  await expect(resultSlots).toHaveCount(5);
+  await expect(resultSlots.locator(".sv-meta")).toHaveCount(5);
+  await expect(resultSlots.first().locator(".slot-rarity")).toHaveText(/^★[1-5]$/);
+  await expect(resultSlots.first().locator(".slot-class")).toContainText(/[A-Za-z]/);
+  const resultClassIcon = resultSlots.first().locator(".slot-class .class-icon");
+  await expect(resultClassIcon).toBeVisible();
+  await expect
+    .poll(() => resultClassIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+
   const list = page.locator("#result .eq-list").first();
   const cards = list.locator(".eq-item");
   expect(await cards.count()).toBeGreaterThanOrEqual(2);

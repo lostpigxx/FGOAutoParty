@@ -654,6 +654,10 @@ select.form-sel {
 .slot .pos { font-size: 11px; color: var(--dim); }
 .slot .sv { font-weight: 700; font-size: 14px; margin: 2px 0; }
 .slot .sv-cost { color: var(--dim); font-size: 11px; }
+.slot .sv-meta { display: flex; align-items: center; gap: 10px; margin: 2px 0 3px; font-size: 12px; }
+.slot .slot-rarity { font-weight: 700; }
+.slot .slot-class { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); }
+.slot .slot-class .class-icon { width: 18px; height: 18px; }
 .slot .sv-traits { font-size: 11px; color: var(--accent2); margin: 2px 0; }
 .slot .ce { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 6px; font-size: 12px; }
 .slot .ce .ce-name2 { color: var(--accent); }

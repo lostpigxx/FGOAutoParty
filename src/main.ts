@@ -1816,6 +1816,7 @@ function renderTeam(r: OptimizeResult): string {
       if (i >= 0) displaySv = svSnapshots(sv)[i];
     }
     const badges = traitBadges(displaySv);
+    const classIcon = classIconSrc(displaySv.className, displaySv.rarity);
     // 对该从者生效的礼装构成: 颜色点 + 等宽短前缀 (自/助/冠) 区分来源, 行首对齐
     const srcCls: Record<string, string> = { 自己: "own", 助战: "sup", 冠位: "crown" };
     const parts = taggedCes
@@ -1832,6 +1833,10 @@ function renderTeam(r: OptimizeResult): string {
     return `<div class="slot">
       <div class="pos">${pos}${slot.locked ? ` <span class="locked-tag">· 锁定</span> <button class="unlock-slot" data-title="${esc(sv.name)}" title="快速取消锁定（该从者将不再强制上阵）">取消锁定</button>` : ""}</div>
       <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在「配置从者」弹窗重新勾选）">移除持有</button>`}</div>
+      <div class="sv-meta">
+        <span class="slot-rarity ${starClass(displaySv.rarity)}">★${displaySv.rarity}</span>
+        <span class="slot-class">${classIcon ? `<img class="class-icon" src="${classIcon}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ""}${esc(displaySv.className)}</span>
+      </div>
       <div class="sv-traits">${badges.length ? badges.map(esc).join(" / ") : "—"}</div>
       <div class="bonus">该从者全队加成 +${round(slot.partyBonus)}%</div>
       ${formTip}
