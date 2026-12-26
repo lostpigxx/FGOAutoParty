@@ -323,6 +323,7 @@ details ul { padding-left: 18px; line-height: 1.7; }
     "cb av line3"
     "cb av form"
     "actions actions actions";
+  grid-template-rows: auto auto auto auto 1fr;
   gap: 1px 6px;
   align-items: start;
   padding: 5px 8px;
@@ -406,6 +407,7 @@ select.form-sel {
 .sv-traits { color: var(--accent2); font-size: 11px; line-height: 1.4; }
 .sv-actions {
   grid-area: actions;
+  align-self: end;
   display: flex;
   flex-wrap: wrap;
   gap: 6px 8px;
