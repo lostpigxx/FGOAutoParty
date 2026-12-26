@@ -58,17 +58,6 @@ async function activeSlotConfig(page: Page) {
   });
 }
 
-/** 与 src/config.ts 的 z1 格式一致: deflate + base64url */
-async function compressedCfg(json: string): Promise<string> {
-  const stream = new Blob([new TextEncoder().encode(json)])
-    .stream()
-    .pipeThrough(new CompressionStream("deflate"));
-  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return "z1." + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 test("多账号配置槽: 新建 / 切换 / 复制 / 重命名 / 删除 / 刷新保持", async ({ page }) => {
   await page.goto("/");
   await waitApp(page);
@@ -188,7 +177,7 @@ test("佩戴礼装卡片布局、排序偏好与 Web Worker 计算", async ({ pa
   await expect(list).toHaveCSS("display", "grid");
 
   const img = cards.first().locator("img.eq-img");
-  await expect(img).toHaveAttribute("src", /\.webp$/);
+  await expect(img).toHaveAttribute("src", /\.webp(\?v=.+)?$/);
   await expect
     .poll(() => img.evaluate((el) => (el as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
@@ -264,7 +253,7 @@ test("礼装与从者配置在弹窗中打开 / 关闭", async ({ page }) => {
     .toBeGreaterThan(0);
   await expect(
     page.locator('#svList .sv-row[data-title="U－奥尔加玛丽"] .class-icon'),
-  ).toHaveAttribute("src", /\/Beast\.png$/);
+  ).toHaveAttribute("src", /\/Beast\.png(\?v=.+)?$/);
   const chipIcon = page.locator("#classFilter .class-chip-icon").first();
   await expect(chipIcon).toBeVisible();
   await expect
@@ -329,36 +318,6 @@ test("从者列表: 隐藏未勾选开关", async ({ page }) => {
   expect(await page.locator("#svList .sv-row").count()).toBeGreaterThan(100);
   await hide.uncheck();
   await closeSvConfig(page);
-});
-
-test("分享链接导入默认新建账号槽, 不覆盖当前账号", async ({ page, context }) => {
-  await page.goto("/");
-  await waitApp(page);
-  await page.fill("#costLimit", "100");
-  await expect.poll(() => storedCosts(page)).toEqual({ "账号 1": 100 });
-
-  const cfgJson = await page.evaluate(() => {
-    const idx = JSON.parse(localStorage.getItem("fgo-bond-slot-index-v2")!);
-    return localStorage.getItem("fgo-bond-slot-data-v2:" + idx.activeId)!;
-  });
-  const link = new URL(page.url());
-  link.searchParams.set("cfg", await compressedCfg(cfgJson));
-
-  const page2 = await context.newPage();
-  await page2.goto(link.toString());
-  await expect(page2.locator("#choiceModal")).toBeVisible();
-  await page2.click("#choiceA");
-  await expect(page2.locator("#choiceModal")).toBeHidden();
-  await expect(page2.locator("#slotTabs .slot-chip")).toHaveText(["账号 1", "分享配置"]);
-  await expect(page2.locator("#slotTabs .slot-chip.active")).toHaveText("分享配置");
-  await expect(page2.locator("#costLimit")).toHaveValue("100");
-  expect(page2.url()).not.toContain("cfg=");
-
-  const costs = await storedCosts(page2);
-  expect(costs["账号 1"]).toBe(100);
-  expect(costs["分享配置"]).toBe(100);
-  await expect(page.locator("#slotTabs .slot-chip.active")).toHaveText("账号 1");
-  await expect(page.locator("#costLimit")).toHaveValue("100");
 });
 
 test("多标签页: 不同账号互不覆盖, 同账号修改自动同步", async ({ page, context }) => {

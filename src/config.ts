@@ -1,5 +1,5 @@
 // 配置持久化: 序列化 / 解析 / URL 压缩
-// 持有配置 (礼装、从者、锁定、灵衣反选、设置) 可存 localStorage 或编码进 URL 分享
+// 持有配置 (礼装、从者、锁定、灵衣反选、设置) 存在 localStorage
 // 注: v1 未发布, 不兼容旧配置; 有 schema 变化直接升 v
 
 /** 佩戴礼装列表排序方式 */
@@ -243,52 +243,4 @@ function clampInt(v: unknown, min: number, max: number, def: number): number {
 
 function parseCeSort(v: unknown): CeSortMode {
   return v === "cost" || v === "name" ? v : "bonus";
-}
-
-// ---------------------------------------------------------------------------
-// URL 压缩: deflate + base64url (无 = 填充, 无 +/ 字符, 可直接放 query)
-// 旧链接的 base64url 格式仍可解析
-// ---------------------------------------------------------------------------
-
-const URL_COMPRESSED_PREFIX = "z1.";
-
-function base64UrlEncode(bytes: Uint8Array): string {
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function base64UrlDecode(s: string): Uint8Array {
-  const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4);
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-async function transformBytes(
-  bytes: Uint8Array,
-  streamCtor: typeof CompressionStream | typeof DecompressionStream,
-): Promise<Uint8Array> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const stream = new Blob([copy.buffer]).stream().pipeThrough(new streamCtor("deflate"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
-
-/** 新格式: z1.<deflate+base64url>; 浏览器不支持压缩时回退旧格式 base64url */
-export async function encodeConfig(json: string): Promise<string> {
-  const bytes = new TextEncoder().encode(json);
-  if (typeof CompressionStream === "undefined") return base64UrlEncode(bytes);
-  return URL_COMPRESSED_PREFIX + base64UrlEncode(await transformBytes(bytes, CompressionStream));
-}
-
-/** 兼容旧版 base64url 链接 */
-export async function decodeConfig(s: string): Promise<string> {
-  if (s.startsWith(URL_COMPRESSED_PREFIX)) {
-    if (typeof DecompressionStream === "undefined") throw new Error("当前浏览器不支持解压配置链接");
-    const packed = base64UrlDecode(s.slice(URL_COMPRESSED_PREFIX.length));
-    return new TextDecoder().decode(await transformBytes(packed, DecompressionStream));
-  }
-  return new TextDecoder().decode(base64UrlDecode(s));
 }

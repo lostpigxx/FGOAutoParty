@@ -23,6 +23,7 @@
           <button id="openCeConfig" class="config-open-btn" type="button" title="打开弹窗配置持有的羁绊礼装">配置礼装</button>
           <button id="openSvConfig" class="config-open-btn" type="button" title="打开弹窗配置持有的从者、筛选与锁定">配置从者</button>
         </div>
+        <p class="config-open-hint">未持有或满羁绊从者请反选，必上阵从者请勾选锁定</p>
       </div>
       <div class="card">
         <h2>队伍设置</h2>
@@ -98,7 +99,6 @@
         <button id="refreshData">一键更新数据</button>
       </div>
       <div class="row">
-        <button id="copyConfig">复制配置链接</button>
         <button id="exportConfig" title="把当前持有/锁定/筛选等全部配置导出为 JSON 文件（浏览器下载，可用「导入配置」恢复）">导出配置</button>
         <button id="importConfig" title="导入单账号 JSON 配置（可选择新建账号槽或覆盖当前账号）">导入配置</button>
         <button id="exportAllConfig" title="把全部账号配置槽导出为一个 JSON 备份文件">导出全部账号</button>
@@ -122,12 +122,12 @@
           <li>「战斗形象」：少数从者（如 U－奥尔加玛丽）不同战斗形象的属性/特性不同（形象3 为善·活在当下的人类）。这类从者卡片有<strong>形态下拉</strong>：默认「形态·自动」= 搜索所有形态、按全队礼装自动选加成最高的形象并在结果中提示「需使用某形态」；也可手动锁定。刷羁绊时记得按提示切战斗形象。</li>
           <li>锁定从者 = 必须上阵（按锁定顺序排位），其余位置自动补最便宜的从者。</li>
           <li><strong>职阶 / 特性 / 稀有度筛选约束整个队伍</strong>：被筛掉的从者不会出现在推荐队伍中——<strong>锁定的从者同样受约束</strong>，不满足筛选时会被移出计算并在结果中提示（放宽筛选后自动恢复）。</li>
-          <li>「一键更新数据」会重新抓取 Mooncell（约 2~3 分钟），结果保存在本地 <code>data/</code> 与 <code>public/data/</code>，之后无需再爬。</li>
+          <li id="refreshDataHelp">「一键更新数据」会重新抓取 Mooncell（约 2~3 分钟），结果保存在本地 <code>data/</code> 与 <code>public/data/</code>，之后无需再爬。</li>
           <li><strong>多账号配置槽</strong>：上方「账号配置」可新建 / 复制 / 重命名 / 删除多个配置槽，点击槽名即可切换账号。每个槽的持有礼装/从者、锁定、灵衣、战斗形象与全部设置彼此独立并自动保存；「重置配置」只重置当前槽，旧版单账号配置会自动迁移为「账号 1」。</li>
           <li><strong>多标签页</strong>：每个账号配置槽单独存储，不同标签页可以查看不同账号，修改会自动同步；每个标签页记住自己的当前账号（刷新不丢）。</li>
-          <li><strong>备份与分享</strong>：「导出全部账号 / 导入全部账号」可备份全部配置槽（导入为追加，不覆盖现有账号）；打开分享链接或导入单账号文件时，可选择「新建账号槽（推荐）」或「覆盖当前账号」。导入/分享不会再直接覆盖当前账号。</li>
+          <li><strong>备份与导入</strong>：「导出配置 / 导入配置」可备份或恢复单个账号配置；「导出全部账号 / 导入全部账号」可备份全部配置槽（导入为追加，不覆盖现有账号）。导入单账号文件时可选择「新建账号槽（推荐）」或「覆盖当前账号」。</li>
           <li><strong>礼装卡面</strong>：已转换为 WebP 缩小体积；礼装列表/结果中优先加载 WebP，未转换的新图会自动回退 PNG。</li>
-          <li>你的配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；「复制配置链接」可把当前账号配置打包成链接分享给他人或收藏。</li>
+          <li>你的配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；需要备份请使用导出功能。</li>
         </ul>
       </details>
       </div>
@@ -142,7 +142,10 @@
     </section>
   </main>
 
-  <footer>数据抓取自 Mooncell（fgo.wiki），仅供个人研究使用。</footer>
+  <footer>
+    <span>数据抓取自 Mooncell（fgo.wiki），仅供个人研究使用。</span>
+    <span id="visitorCount" class="visitor-count">今日访客：—</span>
+  </footer>
 
   <div id="ceConfigModal" class="modal-mask config-modal-mask" hidden>
     <div class="modal config-modal" role="dialog" aria-modal="true" aria-labelledby="ceConfigTitle">

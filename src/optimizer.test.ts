@@ -55,6 +55,25 @@ describe("特性匹配", () => {
     expect(servantMatchesTrait(gil, "混沌且七骑士")).toBe(true);
     expect(servantMatchesTrait(art, "混沌且七骑士")).toBe(false);
   });
+  it("特例: Pretender 所罗门也算混沌且七骑士 (仅混沌属性)", () => {
+    const solomon = svInfo("所罗门(Pretender)", {
+      attr1: "混沌",
+      attr2: "恶",
+      className: "Pretender",
+    });
+    const otherPretender = svInfo("其他Pretender", { attr1: "混沌", className: "Pretender" });
+    const nonChaosSolomon = svInfo("所罗门(Pretender)", { attr1: "秩序", className: "Pretender" });
+    expect(servantMatchesTrait(solomon, "混沌且七骑士")).toBe(true);
+    expect(servantMatchesTrait(otherPretender, "混沌且七骑士")).toBe(false);
+    expect(servantMatchesTrait(nonChaosSolomon, "混沌且七骑士")).toBe(false);
+    expect(
+      servantPassesFilters(solomon, {
+        rarity: new Set(),
+        classes: new Set(),
+        traits: new Set(["混沌且七骑士"]),
+      }),
+    ).toBe(true);
+  });
   it("秩序·善 / 秩序的女性", () => {
     expect(servantMatchesTrait(art, "秩序·善")).toBe(true);
     expect(servantMatchesTrait(art, "秩序的女性")).toBe(true);

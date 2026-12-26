@@ -29,7 +29,7 @@
 - 礼装卡面已转换为 **WebP** 缩小体积（18 张约 1.1MB）；新抓取尚未转换的图片会按 PNG 回退；列表「全选 / 清空」只作用于当前 5★ 列表
 - 结果中的「佩戴礼装」以卡片网格并列展示并放大卡面，支持按**加成 / Cost / 名称**排序（排序偏好随账号配置槽保存）
 - 从者列表与结果卡带**头像图标**；从者卡片职阶文字旁显示 Mooncell 官方**职阶图标**（4-5★ 金卡 / 3★ 银卡 / 1-2★ 铜卡），职阶筛选标签同样带图标；从者卡片固定为**名字 / 职阶 / 属性（特性标签）**三行；结果中的每位从者也显示**星级、职阶图标和职阶名**；按稀有度 / 职阶（多选）/ 特性（多选 = 需同时满足）/ 关键词筛选；筛选**约束组队结果**
-- 特性匹配支持复合特性推导（属性/性别/副属性/职阶）与别名（FSN从者、兽科从者）
+- 特性匹配支持复合特性推导（属性/性别/副属性/职阶）与别名（FSN从者、兽科从者）；特例：Pretender 所罗门也会被判定为「混沌且七骑士」
 - 5★ 羁绊礼装 cost 均为 12，**满破不改变 cost**；礼装数上限可大于上阵人数（最多 18，上阵人数最多 6），超出的免费位受冠位从者数限制
 
 **战斗形象（形态）**
@@ -39,14 +39,13 @@
 - 马修（玛修·基列莱特）基础/常规形态 COST=0；Paladin / 常夏的泳装Ver.03 / Paladin（奏章Ⅳ剧情限定）按游戏设定为 5★ COST=16，按形态单独参与预算计算
 - 「持有灵衣之人」：有灵衣的从者默认视为已解锁（来自 Mooncell「灵衣开放」区块），国服未实装的可在卡片上取消勾选
 
-**配置保存 / 分享**
+**配置保存 / 备份**
 - **多账号配置槽**：顶部「账号配置」可新建 / 复制 / 重命名 / 删除多个配置槽，点击槽名即可一键切换账号；每个槽独立保存持有礼装/从者、锁定、灵衣反选、战斗形象与全部设置，切换前自动保存当前槽并立即重算
 - **分槽存储与多标签页**：每个账号槽使用独立 localStorage 数据键，索引单独保存；不同标签页可以查看不同账号，修改会通过 `storage` 事件自动同步；每个标签页用 sessionStorage 记住自己的当前账号
 - 旧版单账号配置首次打开时自动迁移为「账号 1」，旧版 v1 多槽单键存储也自动迁移；「重置配置」需确认且只重置当前槽，其他槽不受影响
 - 配置保存失败或检测到损坏数据时会显示红色警告；损坏的原始数据会备份到 `*.corrupt-*` 键，避免被直接覆盖
-- 「导出配置 / 导入配置」：单账号 JSON；导入与打开分享链接时可选择「新建账号槽（推荐）」或「覆盖当前账号」
+- 「导出配置 / 导入配置」：单账号 JSON；导入时可选择「新建账号槽（推荐）」或「覆盖当前账号」
 - 「导出全部账号 / 导入全部账号」：备份全部配置槽；导入为**追加**，不会覆盖现有账号
-- 「复制配置链接」：打包进 URL（deflate + base64url 压缩，只存较小一侧的从者集合），可收藏或分享；旧版 base64url 链接仍可解析
 
 ## 使用
 
@@ -76,6 +75,33 @@ npm run build && npm run serve   # 生产: 构建后 http://127.0.0.1:4173
 - `.github/workflows/ci.yml` 在 push / PR 时运行单元测试、构建与 Playwright E2E
 - 本地没有 Playwright 浏览器时可用系统 Edge：`E2E_CHANNEL=msedge npm run test:e2e`
 
+### 公网纯静态部署（nginx）
+
+公开部署只托管 `dist/` 静态文件，不运行 `server.mjs`，也不提供 `/api/refresh` 等写接口。
+`npm run build:static` 会生成静态模式：构建时直接从 HTML 移除「一键更新数据」入口并跳过 `/api/status` 调用；
+服务器不保存用户配置；配置只保存在自己浏览器的 localStorage 中（按浏览器/站点源隔离），不会上传服务器。
+页脚显示「今日访客」，由 [`deploy/visit-counter.py`](deploy/visit-counter.py) 这个极小的本地服务统计：
+浏览器每天只上报一次匿名访问，服务器只保存「日期 + 数字」，不记录 IP/UA，也不接收配置。
+配套的 [`deploy/fgo-visit-counter.service`](deploy/fgo-visit-counter.service) 监听 127.0.0.1:8787，由 nginx 只反代 `/api/visits`、`/api/visit`。
+
+```bash
+npm run build:static
+# 将 dist/ 上传到服务器，例如 /var/www/fgo
+rsync -az --delete dist/ root@<服务器>:/var/www/fgo/
+```
+
+服务器上安装 nginx 后，把 [`deploy/nginx-fgo.conf`](deploy/nginx-fgo.conf) 放到
+`/etc/nginx/conf.d/fgo.conf`（如部署路径不同请改 `root`），然后执行：
+
+```bash
+nginx -t && systemctl reload nginx
+```
+
+并在云服务器安全组放行 TCP 80（HTTP）。用 `curl -I http://<服务器公网IP>/` 验证。
+静态站点要更新数据：本地执行 `npm run scrape`，再重新 `npm run build:static` 并上传；不要在公网上暴露抓虫/写盘接口。
+数据 JSON 和图片 URL 带内容版本号 `?v=`，nginx 对 `/assets/` 与 `/data/` 设置 30 天缓存：首次打开下载快照，之后由浏览器本地缓存提供；数据变化重新构建后版本号变化，会自动拉取新快照。
+如需使用域名和 HTTPS，再在 nginx 上配置证书即可。
+
 
 
 ## 数据与一键更新
@@ -101,7 +127,7 @@ src/types.ts                共享类型 (Servant 含 forms/cost 覆盖)
 src/data.ts                 特性匹配 / 形态快照 / 礼装目录 / 礼装副本
 src/optimizer.ts            核心优化器 (多起点 + 0/1 背包 + 交替迭代 + 形态精确枚举)
 src/optimizer.worker.ts     优化器 Web Worker 入口
-src/config.ts               配置序列化 / 解析 / 多账号配置槽解析 / URL 压缩 (localStorage + 分享链接)
+src/config.ts               配置序列化 / 解析 / 多账号配置槽解析 (localStorage)
 src/main.ts                 UI (vanilla TS)
 src/*.test.ts               测试
 e2e/app.spec.ts             Playwright 浏览器端到端测试

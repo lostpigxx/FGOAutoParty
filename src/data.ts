@@ -10,6 +10,13 @@ const SEVEN_KNIGHTS = new Set([
   "Saber", "Archer", "Lancer", "Rider", "Caster", "Assassin", "Berserker",
 ]);
 
+/** 特例: 所罗门(Pretender) 虽是 Pretender 职阶, 但会吃「混沌且七骑士」加成 */
+const CHAOTIC_SEVEN_KNIGHTS_SPECIAL = new Set(["所罗门", "所罗门(Pretender)"]);
+
+export function isChaoticSevenKnightsSpecial(s: ServantInfo): boolean {
+  return s.className === "Pretender" && CHAOTIC_SEVEN_KNIGHTS_SPECIAL.has(s.name);
+}
+
 /** 礼装侧特性名 -> 从者侧特性名 (Mooncell 两侧叫法可能不同) */
 const TRAIT_ALIASES: Record<string, string[]> = {
   "Fate/stay night从者": ["FSN从者", "Fate/stay night从者"],
@@ -117,11 +124,12 @@ function servantMatchesTraitUncached(s: ServantInfo, trait: string): boolean {
       return (s.attr1 === "秩序" && s.attr2 === "善") || s.traits.includes("秩序·善");
     case "秩序的女性":
       return (s.attr1 === "秩序" && s.gender === "女性") || s.traits.includes("秩序的女性");
-    case "混沌且七骑士":
-      return (
-        (s.attr1 === "混沌" && SEVEN_KNIGHTS.has(s.className)) ||
-        s.traits.includes("混沌且七骑士")
-      );
+    case "混沌且七骑士": {
+      const classMatches =
+        SEVEN_KNIGHTS.has(s.className) ||
+        isChaoticSevenKnightsSpecial(s);
+      return (s.attr1 === "混沌" && classMatches) || s.traits.includes("混沌且七骑士");
+    }
     case "Saber":
     case "Archer":
     case "Lancer":

@@ -1,5 +1,17 @@
 import { defineConfig, type Plugin } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { dataStatus, refreshData } from "./server/refresh.mjs";
+
+/** 内容版本号: 数据变化时 URL 变化, 让浏览器可以长期缓存快照 JSON */
+function dataVersion(): string {
+  const hash = createHash("sha256");
+  for (const f of ["ces.json", "servants.json"]) {
+    hash.update(readFileSync(path.join(process.cwd(), "public/data", f)));
+  }
+  return hash.digest("hex").slice(0, 12);
+}
 
 /** 开发服务器中间件: /api/refresh + /api/status */
 function refreshPlugin(): Plugin {
@@ -31,11 +43,36 @@ function refreshPlugin(): Plugin {
   };
 }
 
+/** 公开静态构建: 直接移除本地版才有的「更新数据」入口，避免加载数据时闪现 */
+function staticDeployHtml(): Plugin {
+  let isStatic = false;
+  return {
+    name: "fgo-static-deploy-html",
+    apply: "build",
+    configResolved(config) {
+      isStatic = config.mode === "static";
+    },
+    transformIndexHtml(html) {
+      if (!isStatic) return html;
+      return html
+        .replace(/\s*<button id="refreshData">一键更新数据<\/button>/, "")
+        .replace(/\s*<li id="refreshDataHelp">[\s\S]*?<\/li>/, "")
+        .replace(
+          '<span id="dataStatus" class="meta">数据状态加载中…</span>',
+          '<span id="dataStatus" class="meta snapshot-note">公开部署 · 内置数据快照 · 配置仅存于当前浏览器本地\n不会上传配置 · 仅匿名统计每日访客数</span>',
+        );
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
+  define: {
+    __FGO_DATA_VERSION__: JSON.stringify(dataVersion()),
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,
   },
-  plugins: [refreshPlugin()],
+  plugins: [refreshPlugin(), staticDeployHtml()],
 });

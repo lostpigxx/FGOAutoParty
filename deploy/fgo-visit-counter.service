@@ -1,0 +1,20 @@
+[Unit]
+Description=FGO anonymous daily visitor counter
+After=network.target
+
+[Service]
+Type=simple
+User=nginx
+Group=nginx
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/fgo-visit-counter/server.py --host 127.0.0.1 --port 8787 --data /var/lib/fgo-visit-counter/stats.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fgo-visit-counter
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,15 @@
 // 集成测试: 用真实爬取数据跑完整管线 (加载 -> 目录 -> 优化)
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildBondCatalog, servantMatchesTrait, supportCeOptions, toCeItems, toServantInfo, traitText } from "./data";
+import {
+  buildBondCatalog,
+  isChaoticSevenKnightsSpecial,
+  servantMatchesTrait,
+  supportCeOptions,
+  toCeItems,
+  toServantInfo,
+  traitText,
+} from "./data";
 import { optimize } from "./optimizer";
 import type { Ce, Servant } from "./types";
 
@@ -17,6 +25,14 @@ describe("真实数据管线", () => {
   it("数据已加载", () => {
     expect(ces.length).toBeGreaterThan(2000);
     expect(servants.length).toBeGreaterThan(400);
+  });
+
+  it("特例: 所罗门(Pretender) 会吃混沌且七骑士加成", () => {
+    const solomon = servants.find((s) => s.title === "所罗门(Pretender)");
+    expect(solomon).toBeDefined();
+    expect(solomon!.className).toBe("Pretender");
+    expect(servantMatchesTrait(toServantInfo(solomon!), "混沌且七骑士")).toBe(true);
+    expect(isChaoticSevenKnightsSpecial(toServantInfo(solomon!))).toBe(true);
   });
 
   it("羁绊礼装目录: 包含 20% 特性礼装与助战午茶", () => {

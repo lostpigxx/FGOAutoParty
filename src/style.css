@@ -116,6 +116,7 @@ button.mini { padding: 2px 8px; font-size: 12px; }
 .config-launch { padding-bottom: 12px; }
 .config-launch h2 { margin-bottom: 8px; }
 .config-open-row { display: flex; gap: 10px; margin: 0; }
+.config-open-hint { margin: 8px 0 0; color: var(--accent2); font-size: 12px; line-height: 1.5; }
 .config-open-btn {
   flex: 1;
   padding: 10px 14px;
@@ -498,6 +499,21 @@ select.form-sel {
 }
 .storage-warning[hidden] { display: none; }
 
+/* 公开静态部署的数据快照提示: 用醒目的警示色 */
+#dataStatus.snapshot-note {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  white-space: pre-line;
+  padding: 5px 10px;
+  border: 1px solid var(--rare5);
+  border-radius: 6px;
+  background: rgba(242, 166, 60, 0.14);
+  color: var(--rare5);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .equipped-ces {
   background: var(--card2);
   border: 1px solid var(--line);
@@ -688,8 +704,14 @@ select.form-sel {
 .notes { color: var(--dim); font-size: 12px; margin-top: 12px; line-height: 1.7; }
 
 footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
   padding: 12px 24px;
   color: var(--dim);
   font-size: 11px;
   border-top: 1px solid var(--line);
 }
+.visitor-count { color: var(--accent2); font-variant-numeric: tabular-nums; }

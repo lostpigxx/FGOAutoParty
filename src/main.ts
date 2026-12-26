@@ -1,5 +1,6 @@
 import {
   buildBondCatalog,
+  isChaoticSevenKnightsSpecial,
   ownEquipUsable,
   servantMatchesAnyForm,
   servantMatchesTrait,
@@ -16,8 +17,6 @@ import {
 import { optimizePlans, type CeItem, type OptimizeInput, type OptimizeResult } from "./optimizer";
 import {
   buildConfig,
-  decodeConfig,
-  encodeConfig,
   parseConfig,
   parseSlotIndex,
   parseSlotStore,
@@ -29,6 +28,13 @@ import {
   type SlotStore,
 } from "./config";
 import type { Ce, Servant } from "./types";
+
+/** 公开部署的纯静态构建 (vite build --mode static): 不调用会写盘的数据更新接口 */
+const STATIC_DEPLOY = import.meta.env.MODE === "static";
+
+declare const __FGO_DATA_VERSION__: string;
+/** 数据快照的内容版本 (构建时由 vite.config.ts 注入); 变化时 URL 也随之变化 */
+const DATA_VERSION = typeof __FGO_DATA_VERSION__ === "string" ? __FGO_DATA_VERSION__ : "dev";
 
 // ---------------------------------------------------------------------------
 // 状态
@@ -84,7 +90,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 /** 头像资源路径: 用 序号.png (纯 ASCII, 防 Windows 中文乱码); 缺序号回退标题 */
 function svAvatarSrc(title: string): string {
   const no = servantsByTitle.get(title)?.collectionNo;
-  return `data/sv-avatar/${no ? no : encodeURIComponent(title)}.png`;
+  return `data/sv-avatar/${no ? no : encodeURIComponent(title)}.png?v=${DATA_VERSION}`;
 }
 
 /**
@@ -96,12 +102,12 @@ function classIconSrc(className: string, rarity: number): string {
   const name = CLASS_ICON_ALIAS[className] ?? className;
   if (!/^[A-Za-z0-9]+$/.test(name)) return "";
   const tier = rarity >= 4 ? "gold" : rarity === 3 ? "silver" : "bronze";
-  return `data/class-icon/${tier}/${name}.png`;
+  return `data/class-icon/${tier}/${name}.png?v=${DATA_VERSION}`;
 }
 
 /** 礼装卡面: 优先 webp (体积小), 新抓取尚未转换时回退 png, 都没有则隐藏/移除 */
 function ceArtUrl(id: string): string {
-  return `data/ce-img/${encodeURIComponent(id)}.webp`;
+  return `data/ce-img/${encodeURIComponent(id)}.webp?v=${DATA_VERSION}`;
 }
 
 function ceArtError(img: HTMLImageElement) {
@@ -145,7 +151,10 @@ const KEY_TRAITS = Object.keys(KEY_TRAIT_SHORT);
 
 function traitBadges(info: ServantInfo): string[] {
   // 形态从者: 任一形态命中即显示徽标 (提示该从者"能对上"哪些 20% 礼装)
-  return KEY_TRAITS.filter((t) => servantMatchesAnyForm(info, t)).map((t) => KEY_TRAIT_SHORT[t]);
+  return KEY_TRAITS.filter((t) => servantMatchesAnyForm(info, t)).map((t) => {
+    const label = KEY_TRAIT_SHORT[t];
+    return t === "混沌且七骑士" && isChaoticSevenKnightsSpecial(info) ? `${label}（特例）` : label;
+  });
 }
 
 function starClass(r: number): string {
@@ -383,6 +392,17 @@ function renderTraitChips() {
 // ---------------------------------------------------------------------------
 
 async function loadDataStatus() {
+  if (STATIC_DEPLOY) {
+    const status = document.getElementById("dataStatus");
+    if (status) {
+      status.classList.add("snapshot-note");
+      status.textContent =
+        "公开部署 · 内置数据快照 · 配置仅存于当前浏览器本地\n不会上传配置 · 仅匿名统计每日访客数";
+    }
+    document.getElementById("refreshData")?.remove();
+    document.getElementById("refreshDataHelp")?.remove();
+    return;
+  }
   try {
     const res = await fetch("api/status");
     if (!res.ok) return;
@@ -407,10 +427,54 @@ async function loadDataStatus() {
   }
 }
 
-async function loadData() {
+interface VisitStats {
+  date: string;
+  count: number;
+}
+
+const VISIT_DAY_KEY = "fgo-visit-day";
+
+/** 页脚今日访客数: 静态公开部署使用; 每个浏览器每天只上报一次匿名访问 */
+async function loadVisitorCount() {
+  const el = document.getElementById("visitorCount");
+  if (!el) return;
+  if (!STATIC_DEPLOY) {
+    el.hidden = true;
+    return;
+  }
+  try {
+    const readRes = await fetch("api/visits", { cache: "no-store" });
+    if (!readRes.ok) throw new Error("visit stats unavailable");
+    let stats = (await readRes.json()) as VisitStats;
+    let seen = "";
+    try {
+      seen = localStorage.getItem(VISIT_DAY_KEY) ?? "";
+    } catch {
+      /* 存储不可用时按新访客处理 */
+    }
+    if (seen !== stats.date) {
+      const visitRes = await fetch("api/visit", { method: "POST", cache: "no-store" });
+      if (visitRes.ok) {
+        stats = (await visitRes.json()) as VisitStats;
+        try {
+          localStorage.setItem(VISIT_DAY_KEY, stats.date);
+        } catch {
+          /* 忽略 */
+        }
+      }
+    }
+    el.textContent = `今日访客：${stats.count}`;
+  } catch {
+    el.textContent = "今日访客：—";
+  }
+}
+
+async function loadData(forceFresh = false) {
+  // 生产构建用内容版本号做 URL, 让浏览器长期缓存; 开发/手动刷新时强制取最新
+  const suffix = import.meta.env.DEV || forceFresh ? `?t=${Date.now()}` : `?v=${DATA_VERSION}`;
   const [cesRes, svRes] = await Promise.all([
-    fetch(`data/ces.json?t=${Date.now()}`),
-    fetch(`data/servants.json?t=${Date.now()}`),
+    fetch(`data/ces.json${suffix}`),
+    fetch(`data/servants.json${suffix}`),
   ]);
   if (!cesRes.ok || !svRes.ok) throw new Error("数据文件加载失败");
   const ces: Ce[] = await cesRes.json();
@@ -428,7 +492,7 @@ async function loadData() {
 
 /** 重新加载数据 (数据更新后调用, 会重新套用已保存的配置) */
 async function reloadData() {
-  await loadData();
+  await loadData(true);
   applyActiveSlotConfig();
   renderSupportOptions();
   renderClassChips();
@@ -768,6 +832,29 @@ function applyActiveSlotConfig(): boolean {
   return slot ? applySlotConfig(slot) : false;
 }
 
+/** 上一次公开部署曾用 sessionStorage：若本标签页还留着数据, 首次加载时迁移到 localStorage */
+function migrateSessionSlots() {
+  try {
+    if (localStorage.getItem(SLOT_INDEX_KEY)) return;
+    const sessIndex = sessionStorage.getItem(SLOT_INDEX_KEY);
+    if (!sessIndex || !parseSlotIndex(sessIndex)) return;
+    const dataKeys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(SLOT_DATA_PREFIX)) dataKeys.push(k);
+    }
+    localStorage.setItem(SLOT_INDEX_KEY, sessIndex);
+    for (const k of dataKeys) {
+      const raw = sessionStorage.getItem(k);
+      if (raw !== null) localStorage.setItem(k, raw);
+    }
+    sessionStorage.removeItem(SLOT_INDEX_KEY);
+    for (const k of dataKeys) sessionStorage.removeItem(k);
+  } catch {
+    /* 存储不可用或已满: 按正常流程初始化 */
+  }
+}
+
 /**
  * 初始化多账号配置槽:
  * 1) 读取 v2 索引与各槽独立数据;
@@ -776,6 +863,7 @@ function applyActiveSlotConfig(): boolean {
  * 4) 都没有则创建默认槽。
  */
 function initSlotStore() {
+  migrateSessionSlots();
   let indexRaw: string | null = null;
   try {
     indexRaw = localStorage.getItem(SLOT_INDEX_KEY);
@@ -889,21 +977,6 @@ function parseConfigWithRaw(text: string): { parsed: ParsedConfig; raw: Persiste
   } catch {
     return null;
   }
-}
-
-/** 分享链接的 cfg 参数已写入当前槽后清掉, 避免刷新时再次覆盖切换后的账号 */
-function clearUrlCfg() {
-  const url = new URL(location.href);
-  if (!url.searchParams.has("cfg")) return;
-  url.searchParams.delete("cfg");
-  history.replaceState(null, "", url.toString());
-}
-
-async function configLink(): Promise<string> {
-  const cfg = snapshotConfig();
-  const url = new URL(location.href);
-  url.searchParams.set("cfg", await encodeConfig(JSON.stringify(cfg)));
-  return url.toString();
 }
 
 const hintTimers = new Map<string, number>();
@@ -1067,7 +1140,6 @@ function switchSlot(id: string) {
   setActiveSlot(id);
   refreshAfterSlotChange();
   recalcNow();
-  clearUrlCfg();
   slotHint(`已切换到「${next.name}」`);
 }
 
@@ -1089,8 +1161,7 @@ function bindSlotButtons() {
     setActiveSlot(slot.id);
     refreshAfterSlotChange();
     recalcNow();
-    clearUrlCfg();
-    slotHint(`已新建并切换到「${slot.name}」（从者/礼装均为空）`);
+      slotHint(`已新建并切换到「${slot.name}」（从者/礼装均为空）`);
   });
 
   // 复制: 以当前槽的完整配置建一个副本并切换过去
@@ -1151,8 +1222,7 @@ function bindSlotButtons() {
     setActiveSlot(next.id);
     refreshAfterSlotChange();
     recalcNow();
-    clearUrlCfg();
-    slotHint(`已删除「${cur.name}」，当前账号「${next.name}」`);
+      slotHint(`已删除「${cur.name}」，当前账号「${next.name}」`);
   });
 }
 
@@ -1280,7 +1350,6 @@ function importConfigAsNewSlot(name: string, raw: PersistedConfig): boolean {
   setActiveSlot(slot.id);
   refreshAfterSlotChange();
   recalcNow();
-  clearUrlCfg();
   return true;
 }
 
@@ -1289,27 +1358,11 @@ function overwriteCurrentSlot(parsed: ParsedConfig) {
   applyParsed(parsed);
   refreshAfterSlotChange();
   recalcNow();
-  clearUrlCfg();
 }
 
 function bindConfigButtons() {
   $<HTMLButtonElement>("storageWarningClose").addEventListener("click", () => {
     $<HTMLDivElement>("storageWarning").hidden = true;
-  });
-  $<HTMLButtonElement>("copyConfig").addEventListener("click", async () => {
-    try {
-      const link = await configLink();
-      try {
-        await navigator.clipboard.writeText(link);
-        hint(
-          `当前账号「${activeSlot()?.name ?? ""}」的配置链接已复制（含持有/锁定/设置），可直接发给他人或收藏`,
-        );
-      } catch {
-        window.prompt("复制配置链接:", link);
-      }
-    } catch (e) {
-      hint(`生成配置链接失败：${(e as Error).message}`);
-    }
   });
   $<HTMLButtonElement>("resetConfig").addEventListener("click", () => {
     const cur = activeSlot();
@@ -1342,9 +1395,6 @@ function bindConfigButtons() {
     state.rarityFilter = new Set(["1", "2", "3", "4", "5"]);
     state.hideUnchecked = false;
     state.ceSort = "bonus";
-    const u = new URL(location.href);
-    u.searchParams.delete("cfg");
-    history.replaceState(null, "", u.toString());
     syncSettingsInputs();
     renderClassChips();
     renderTraitChips();
@@ -1443,8 +1493,7 @@ function bindConfigButtons() {
         } else {
           renderSlotTabs();
         }
-        clearUrlCfg();
-        hint(
+              hint(
           `已导入 ${parsed.slots.length} 个账号配置槽${target ? `，当前账号「${target.name}」` : ""}`,
         );
       } catch {
@@ -1457,6 +1506,7 @@ function bindConfigButtons() {
 }
 
 function bindRefreshButton() {
+  if (STATIC_DEPLOY) return;
   const btn = $<HTMLButtonElement>("refreshData");
   btn.addEventListener("click", async () => {
     if (btn.disabled) return;
@@ -2304,37 +2354,8 @@ async function main() {
     renderClassChips();
     bindChoiceModal();
     initSlotStore();
-    // 先载入当前账号槽, 这样从分享链接新建槽时能正确保存原账号
+    // 先载入当前账号槽
     applyActiveSlotConfig();
-
-    // 分享链接: 让用户选择新建账号槽 (推荐, 不覆盖当前账号) 或覆盖当前账号
-    const urlCfg = new URLSearchParams(location.search).get("cfg");
-    if (urlCfg) {
-      try {
-        const text = await decodeConfig(urlCfg);
-        const both = parseConfigWithRaw(text);
-        if (both) {
-          const curName = activeSlot()?.name ?? "";
-          const choice = await askChoice({
-            title: "发现分享配置",
-            text: `分享链接中包含一份账号配置。\n选择「新建账号槽」会保留当前账号「${curName}」并新增一个槽；选择「覆盖当前账号」会替换当前「${curName}」的全部配置。`,
-            a: "新建账号槽（推荐）",
-            b: `覆盖当前账号「${curName}」`,
-          });
-          if (choice === "a") {
-            persist();
-            const slot = addSlot("分享配置", both.raw);
-            if (applySlotConfig(slot)) setActiveSlot(slot.id);
-          } else if (choice === "b") {
-            applyParsed(both.parsed);
-            persist();
-          }
-        }
-      } catch {
-        /* 无效链接忽略 */
-      }
-      clearUrlCfg(); // 处理完就移除参数, 避免刷新时重复弹窗/覆盖
-    }
 
     renderSlotTabs();
     renderTraitChips();
@@ -2347,6 +2368,7 @@ async function main() {
     bindConfigModals();
     bindStorageSync();
     void loadDataStatus();
+    void loadVisitorCount();
     recalcNow();
   } catch (e) {
     $<HTMLDivElement>("result").innerHTML =

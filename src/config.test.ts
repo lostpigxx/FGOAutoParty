@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildConfig,
-  decodeConfig,
-  encodeConfig,
   parseConfig,
   parseSlotIndex,
   parseSlotStore,
@@ -143,37 +141,6 @@ describe("配置持久化", () => {
     cfg.settings.ceSort = "whatever";
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
     expect(parsed.settings.ceSort).toBe("bonus");
-  });
-});
-
-describe("URL 压缩", () => {
-  it("中文 JSON 压缩往返一致", async () => {
-    const input = baseInput();
-    const json = JSON.stringify(buildConfig(input));
-    const enc = await encodeConfig(json);
-    expect(enc).not.toContain("+");
-    expect(enc).not.toContain("/");
-    expect(enc).not.toContain("=");
-    expect(enc.startsWith("z1.")).toBe(true);
-    expect(await decodeConfig(enc)).toBe(json);
-  });
-
-  it("压缩后比 URL-encode 更短", async () => {
-    const input = baseInput();
-    const json = JSON.stringify(buildConfig(input));
-    const enc = await encodeConfig(json);
-    const urlen = encodeURIComponent(json);
-    expect(enc.length).toBeLessThan(urlen.length);
-  });
-
-  it("旧版 base64url 链接仍可解码", async () => {
-    const input = baseInput();
-    const json = JSON.stringify(buildConfig(input));
-    const bytes = new TextEncoder().encode(json);
-    let bin = "";
-    for (const b of bytes) bin += String.fromCharCode(b);
-    const legacy = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    expect(await decodeConfig(legacy)).toBe(json);
   });
 });
 
