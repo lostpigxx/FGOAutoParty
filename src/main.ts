@@ -61,6 +61,8 @@ const state = {
   ownedCes: new Map<string, boolean>(),
   ownedSv: new Set<string>(),
   locked: [] as string[],
+  /** 已满羁绊从者: 锁定者仍上阵并计 Cost, 但不计羁绊加成 */
+  maxBondSv: new Set<string>(),
   extraTraits: new Map<string, string[]>(),
   svSearch: "",
   /** 从者列表隐藏未勾选「持有」的从者 */
@@ -126,6 +128,7 @@ function svInfoWithExtra(title: string): ServantInfo {
   if (!s) throw new Error(`servant not found: ${title}`);
   const base = toServantInfo(s);
   base.extraTraits = state.extraTraits.get(title) ?? [];
+  base.maxBond = state.maxBondSv.has(title);
   // 手动锁定的战斗形象: 直接用该形态快照 (不再自动跨形态搜索)
   const sel = state.formSel.get(title);
   if (sel && base.forms?.length) {
@@ -249,6 +252,8 @@ function renderServantList() {
       const info = svInfoWithExtra(s.title);
       const badges = traitBadges(info);
       const isLocked = state.locked.includes(s.title);
+      const isOwned = state.ownedSv.has(s.title);
+      const isMaxBond = state.maxBondSv.has(s.title);
       const classIcon = classIconSrc(s.className, s.rarity);
       const formSel = s.forms?.length
         ? `<select class="form-sel" data-title="${esc(s.title)}" title="战斗形象：特性随形象变化的从者（如 U－奥尔加玛丽形象3 为善/活在当下的人类）。自动=搜索所有形态、按全队礼装取最优并提示建议形态；也可手动锁定">
@@ -273,7 +278,8 @@ function renderServantList() {
               <input type="checkbox" class="sv-costume" data-title="${esc(s.title)}" ${info.extraTraits.includes("持有灵衣之人") ? "checked" : ""} />
             </label>`
             : ""}
-          <button class="lock" data-title="${esc(s.title)}">${isLocked ? "已锁定" : "锁定"}</button>
+          <button type="button" class="max-bond-btn${isMaxBond ? " active" : ""}" data-title="${esc(s.title)}" aria-pressed="${isMaxBond ? "true" : "false"}"${isOwned ? "" : " disabled"} title="满羁绊：仍可锁定上阵并计 Cost，但不计羁绊加成；未锁定时不进补位候选池">${isMaxBond ? "已满羁绊" : "未满羁绊"}</button>
+          <button type="button" class="lock${isLocked ? " active" : ""}" data-title="${esc(s.title)}" aria-pressed="${isLocked ? "true" : "false"}">${isLocked ? "已锁定" : "未锁定"}</button>
         </div>
       </div>`;
     }
@@ -291,7 +297,7 @@ function renderServantList() {
       ? `<span class="meta">锁定从者（最多 ${state.ownSlots} 名，按顺序入队）</span>`
       : state.locked
           .map(
-            (t) => `<span class="locked-chip">${esc(t)}
+            (t) => `<span class="locked-chip">${esc(t)}${state.maxBondSv.has(t) ? ` <span class="max-bond-tag">满羁绊 · 不计入加成计算</span>` : ""}
               <button class="unlock" data-title="${esc(t)}">×</button></span>`,
           )
           .join("");
@@ -581,6 +587,7 @@ function snapshotConfig(): PersistedConfig {
     ownedSv: state.ownedSv,
     allTitles: allTitles(),
     locked: state.locked,
+    maxBondSv: [...state.maxBondSv],
     costumeOffTitles: currentCostumesOff(),
     formSel: currentFormSel(),
   });
@@ -715,6 +722,7 @@ function applyParsed(p: ParsedConfig) {
   );
   state.ownedSv = p.ownedSv;
   state.locked = p.locked;
+  state.maxBondSv = new Set(p.maxBondSv);
   state.formSel = new Map(p.formSel);
   // 灵衣: 有灵衣者默认勾上 (视为已解锁), 显式反选的除外
   const off = new Set(p.costumesOff);
@@ -815,6 +823,7 @@ function defaultSlotConfig(): PersistedConfig {
     ownedSv: new Set(),
     allTitles: allTitles(),
     locked: [],
+    maxBondSv: [],
     costumeOffTitles: [],
     formSel: new Map(),
   });
@@ -1376,6 +1385,7 @@ function bindConfigButtons() {
     state.ownedCes = new Map();
     state.ownedSv = new Set();
     state.locked = [];
+    state.maxBondSv = new Set();
     state.formSel = new Map();
     state.extraTraits = new Map(
       servants.filter((s) => s.hasCostume).map((s) => [s.title, ["持有灵衣之人"]]),
@@ -1679,6 +1689,7 @@ function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
   // 可用从者池: 已持有且未被锁定, 且满足当前筛选 (职阶/特性/稀有度)
   const freePool = [...state.ownedSv]
     .filter((t) => !state.locked.includes(t))
+    .filter((t) => !state.maxBondSv.has(t))
     .map(svInfoWithExtra)
     .filter((info) => servantPassesFilters(info, filters));
 
@@ -1693,7 +1704,8 @@ function prepareCalc(): { input: OptimizeInput; warnings: string[] } | null {
     ) {
       resultEl.innerHTML = `<div class="error-box">可用从者不足：当前筛选（职阶/特性/稀有度）后只剩 ${freePool.length} 名可补位，还需要 ${needed} 名。请放宽筛选、减少上阵人数或锁定更多从者。</div>`;
     } else {
-      resultEl.innerHTML = `<div class="error-box">持有从者数量不足：已选 ${state.ownedSv.size} 名，还需要 ${needed} 名可补位。请点击「配置从者」勾选更多从者。</div>`;
+      const available = [...state.ownedSv].filter((t) => !state.maxBondSv.has(t)).length;
+      resultEl.innerHTML = `<div class="error-box">可用持有从者不足：可用 ${available} 名${state.maxBondSv.size ? `（${state.maxBondSv.size} 名已满羁绊并排除）` : ""}，还需要 ${needed} 名可补位。请点击「配置从者」勾选更多从者。</div>`;
     }
     invalidatePendingCalc();
     persist();
@@ -1859,6 +1871,7 @@ function renderTeam(r: OptimizeResult): string {
 
   const slotHtml = (slot: (typeof r.slots)[number], pos: string) => {
     const sv = slot.servant!;
+    const isMaxBond = !!sv.maxBond;
     // auto 形态: 展示按优化器选中的战斗形象 (buildResult 已按该形态计算加成)
     let displaySv = sv;
     if (slot.formLabel && sv.forms?.length) {
@@ -1869,26 +1882,34 @@ function renderTeam(r: OptimizeResult): string {
     const classIcon = classIconSrc(displaySv.className, displaySv.rarity);
     // 对该从者生效的礼装构成: 颜色点 + 等宽短前缀 (自/助/冠) 区分来源, 行首对齐
     const srcCls: Record<string, string> = { 自己: "own", 助战: "sup", 冠位: "crown" };
-    const parts = taggedCes
-      .filter(({ ce: c }) => appliesTo(c, displaySv))
-      .map(
-        ({ ce: c, tag }) =>
-          `<div class="bd"><span class="src-txt src-txt-${srcCls[tag] ?? "own"}">${tag}</span>${esc(c.name)} +${round(c.bonus)}%</div>`,
-      )
-      .join("");
+    const parts = isMaxBond
+      ? ""
+      : taggedCes
+          .filter(({ ce: c }) => appliesTo(c, displaySv))
+          .map(
+            ({ ce: c, tag }) =>
+              `<div class="bd"><span class="src-txt src-txt-${srcCls[tag] ?? "own"}">${tag}</span>${esc(c.name)} +${round(c.bonus)}%</div>`,
+          )
+          .join("");
     const formTip =
       slot.formLabel && sv.forms?.length
         ? `<div class="form-tip">⚠ 需使用「${esc(slot.formLabel)}」形态（可在此从者卡片手动锁定）</div>`
         : "";
     return `<div class="slot">
-      <div class="pos">${pos}${slot.locked ? ` <span class="locked-tag">· 锁定</span> <button class="unlock-slot" data-title="${esc(sv.name)}" title="快速取消锁定（该从者将不再强制上阵）">取消锁定</button>` : ""}</div>
-      <div class="sv"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="sv-cost">★cost ${sv.cost}</span>${slot.locked ? "" : ` <button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在「配置从者」弹窗重新勾选）">移除持有</button>`}</div>
+      <div class="pos">${pos}${slot.locked ? ` <span class="locked-tag">· 锁定</span> <button class="unlock-slot" data-title="${esc(sv.name)}" title="快速取消锁定（该从者将不再强制上阵）">取消锁定</button>` : ""}${isMaxBond ? ` <span class="max-bond-tag">满羁绊 · 不计入加成计算</span>` : ""}</div>
+      <div class="sv">
+        <div class="sv-name-row"><img class="slot-avatar" src="${svAvatarSrc(sv.name)}" alt="" loading="lazy" onerror="this.style.display='none'" /> <span>${esc(sv.name)}</span> <span class="slot-cost">cost ${sv.cost}</span></div>
+        <div class="slot-action-row">
+          ${slot.locked ? "" : `<button class="sv-kick" data-title="${esc(sv.name)}" title="把该从者移出『持有』，下次组队不再选他（可在「配置从者」弹窗重新勾选）">移除持有</button>`}
+          <button type="button" class="sv-maxbond${isMaxBond ? " active" : ""}" data-title="${esc(sv.name)}" aria-pressed="${isMaxBond ? "true" : "false"}" title="快速标记该从者为已满羁绊：仍可上阵并计 Cost，但不计羁绊加成；再点可取消">${isMaxBond ? "已满羁绊" : "标记羁绊已满"}</button>
+        </div>
+      </div>
       <div class="sv-meta">
         <span class="slot-rarity ${starClass(displaySv.rarity)}">★${displaySv.rarity}</span>
         <span class="slot-class">${classIcon ? `<img class="class-icon" src="${classIcon}" alt="" loading="lazy" onerror="this.style.display='none'" />` : ""}${esc(displaySv.className)}</span>
       </div>
       <div class="sv-traits">${badges.length ? badges.map(esc).join(" / ") : "—"}</div>
-      <div class="bonus">该从者全队加成 +${round(slot.partyBonus)}%</div>
+      <div class="bonus">${isMaxBond ? "该从者已满羁绊，不计羁绊加成" : `该从者全队加成 +${round(slot.partyBonus)}%`}</div>
       ${formTip}
       ${parts ? `<div class="bonus-detail">${parts}</div>` : ""}
     </div>`;
@@ -1905,8 +1926,8 @@ function renderTeam(r: OptimizeResult): string {
       <div class="bonus">效果已计入下方各从者加成</div>
     </div>`;
   }
-  const front = r.slots.slice(0, 3).map((s, i) => slotHtml(s, `前排 ${i + 1}`));
-  const back = r.slots.slice(3).map((s, i) => slotHtml(s, `后排 ${i + 1}`));
+  const front = r.slots.slice(0, 2).map((s, i) => slotHtml(s, `前排 ${i + 1}`));
+  const back = r.slots.slice(2).map((s, i) => slotHtml(s, `后排 ${i + 1}`));
   teamHtml += [...front, ...back].join("");
 
   // 佩戴礼装 (自己, 单独列出, 可与上阵人数不同)
@@ -2199,8 +2220,11 @@ function bindEvents() {
     const title = t.dataset.title!;
     if (t.classList.contains("sv-owned")) {
       if ((t as HTMLInputElement).checked) state.ownedSv.add(title);
-      else state.ownedSv.delete(title);
-      if (state.hideUnchecked) renderServantList();
+      else {
+        state.ownedSv.delete(title);
+        state.maxBondSv.delete(title);
+      }
+      renderServantList();
       recalc();
     } else if (t.classList.contains("sv-costume")) {
       // 灵衣勾选 (有灵衣的从者才显示; 默认勾上, 可反选国服未实装的)
@@ -2234,6 +2258,17 @@ function bindEvents() {
       recalc();
       return;
     }
+    // 满羁绊开关: 只能对已持有的从者使用
+    const maxBond = target.closest("button.max-bond-btn") as HTMLButtonElement | null;
+    if (maxBond) {
+      const title = maxBond.dataset.title!;
+      if (!state.ownedSv.has(title)) return;
+      if (state.maxBondSv.has(title)) state.maxBondSv.delete(title);
+      else state.maxBondSv.add(title);
+      renderServantList();
+      recalc();
+      return;
+    }
     // 其他控件(勾选框/形态下拉/灵衣)各自处理, 排除整卡切换
     if (
       target.closest(".sv-owned") ||
@@ -2247,8 +2282,10 @@ function bindEvents() {
     const row = target.closest(".sv-row") as HTMLElement | null;
     if (!row) return;
     const title = row.dataset.title!;
-    if (state.ownedSv.has(title)) state.ownedSv.delete(title);
-    else state.ownedSv.add(title);
+    if (state.ownedSv.has(title)) {
+      state.ownedSv.delete(title);
+      state.maxBondSv.delete(title);
+    } else state.ownedSv.add(title);
     renderServantList();
     recalc();
   });
@@ -2286,9 +2323,25 @@ function bindEvents() {
       const title = (kick as HTMLElement).dataset.title!;
       if (!state.ownedSv.has(title)) return;
       state.ownedSv.delete(title);
+      state.maxBondSv.delete(title);
       renderServantList();
       recalc();
       hint(`已移除持有「${title}」，可到「配置从者」弹窗重新勾选`);
+      return;
+    }
+    const maxBond = t.closest("button.sv-maxbond");
+    if (maxBond) {
+      const title = (maxBond as HTMLElement).dataset.title!;
+      if (!state.ownedSv.has(title)) return;
+      if (state.maxBondSv.has(title)) {
+        state.maxBondSv.delete(title);
+        hint(`已取消「${title}」的满羁绊标记`);
+      } else {
+        state.maxBondSv.add(title);
+        hint(`已标记「${title}」为满羁绊：仍可上阵，但不计羁绊加成`);
+      }
+      renderServantList();
+      recalc();
       return;
     }
     const ul = t.closest("button.unlock-slot");
@@ -2336,7 +2389,10 @@ function bindEvents() {
     recalc();
   });
   $<HTMLButtonElement>("svSelectInvert").addEventListener("click", () => {
-    for (const s of filteredServants()) state.ownedSv.delete(s.title);
+    for (const s of filteredServants()) {
+      state.ownedSv.delete(s.title);
+      state.maxBondSv.delete(s.title);
+    }
     renderServantList();
     recalc();
     hint("已清空当前筛选结果的持有勾选");

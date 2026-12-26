@@ -76,6 +76,20 @@ describe("配置持久化", () => {
     expect(parsed.ownedSv.has("玉藻前")).toBe(false); // costumeOff 不影响
   });
 
+  it("满羁绊标记往返持久化, 旧配置缺字段时默认为空", () => {
+    const input = baseInput();
+    input.maxBondSv = ["吉尔伽美什", "玛修", "不存在的从者"];
+    const cfg = buildConfig(input);
+    expect(cfg.maxBondSv).toEqual(["吉尔伽美什", "玛修"]);
+    const parsed = parseConfig(JSON.stringify(cfg), new Set(["2509", "2052"]), input.allTitles)!;
+    expect(parsed.maxBondSv).toEqual(["吉尔伽美什", "玛修"]);
+
+    const old = JSON.parse(JSON.stringify(cfg)) as typeof cfg;
+    delete old.maxBondSv;
+    const oldParsed = parseConfig(JSON.stringify(old), new Set(["2509", "2052"]), input.allTitles)!;
+    expect(oldParsed.maxBondSv).toEqual([]);
+  });
+
   it("容错: 不存在的礼装/从者被跳过, 非法 JSON 返回 null", () => {
     const input = baseInput();
     const cfg = buildConfig(input);
@@ -141,6 +155,44 @@ describe("配置持久化", () => {
     cfg.settings.ceSort = "whatever";
     const parsed = parseConfig(JSON.stringify(cfg), new Set(), input.allTitles)!;
     expect(parsed.settings.ceSort).toBe("bonus");
+  });
+
+  it("兼容 v0.1 风格旧配置: 缺失的新设置字段用默认值补齐", () => {
+    const legacy = {
+      v: 2,
+      settings: {
+        costLimit: 113,
+        ownSlots: 5,
+        maxCes: 5,
+        includeSupport: true,
+        supportMode: "auto",
+        supportMode2: "none",
+        autoPickFree: true,
+        ceOnly5: true,
+        classFilter: [],
+        traitFilter: [],
+        rarityFilter: [1, 2, 3, 4, 5],
+      },
+      ownedCes: [["2509", true]],
+      svMode: "owned",
+      svList: ["吉尔伽美什"],
+      locked: ["玛修"],
+      costumesOff: [],
+    };
+    const parsed = parseConfig(
+      JSON.stringify(legacy),
+      new Set(["2509"]),
+      new Set(["吉尔伽美什", "玛修"]),
+    )!;
+    expect(parsed).not.toBeNull();
+    expect(parsed.settings.costLimit).toBe(113);
+    expect(parsed.settings.autoCalc).toBe(true);
+    expect(parsed.settings.deepSearch).toBe(true);
+    expect(parsed.settings.grandServants).toBe(0);
+    expect(parsed.settings.hideUnchecked).toBe(false);
+    expect(parsed.settings.ceSort).toBe("bonus");
+    expect(parsed.maxBondSv).toEqual([]);
+    expect(parsed.ownedSv).toEqual(new Set(["吉尔伽美什", "玛修"]));
   });
 });
 

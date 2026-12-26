@@ -90,7 +90,7 @@ export interface OptimizeResult {
   totalCost: number;
   /** 全队总加成百分点 = Σ 每人加成 */
   totalPct: number;
-  /** 含基础 100%*ownSlots */
+  /** 含基础 100%*可用从者数 (已满羁绊者不计) */
   grandTotalPct: number;
 }
 
@@ -363,7 +363,7 @@ function buildResult(
     ceCost,
     totalCost,
     totalPct,
-    grandTotalPct: n * 100 + totalPct,
+    grandTotalPct: slots.filter((x) => x.servant && !x.servant.maxBond).length * 100 + totalPct,
   };
 }
 
@@ -413,7 +413,7 @@ function runAlternation(
     return [infeasible(`锁定从者数量 (${locked.length}) 超过上阵位 (${n})`, input)];
   }
   const freeCount = n - locked.length;
-  const pool = [...input.freePool];
+  const pool = input.freePool.filter((s) => !s.maxBond);
   if (pool.length < freeCount) {
     return [infeasible(`可用从者不足: 还需要 ${freeCount} 名, 剩余可选 ${pool.length} 名`, input)];
   }
@@ -580,7 +580,7 @@ function hasFormConflict(
     ...(supportCe2 ? [supportCe2] : []),
   ];
   for (const s of party) {
-    if (!s.forms?.length) continue;
+    if (s.maxBond || !s.forms?.length) continue;
     let optimistic = 0;
     for (const ce of partyCEs) {
       if (ce.traits.length === 0 || ce.traits.some((t) => servantMatchesAnyForm(s, t))) {
@@ -672,7 +672,7 @@ function optimizeWithSupportTopK(
   k: number,
 ): OptimizeResult[] {
   const freeCount = input.ownSlots - input.lockedServants.length;
-  const pool = [...input.freePool];
+  const pool = input.freePool.filter((s) => !s.maxBond);
   return runAlternation(input, supportCe, cheapestFillers(pool, freeCount), k);
 }
 
@@ -732,8 +732,9 @@ export function optimizeLockedBest(input: OptimizeInput): OptimizeResult | null 
   const locked = input.lockedServants;
   const n = input.ownSlots;
   if (locked.length === 0 || locked.length > n) return null;
+  if (!locked.some((s) => !s.maxBond)) return null;
   const freeCount = n - locked.length;
-  const pool = [...input.freePool];
+  const pool = input.freePool.filter((s) => !s.maxBond);
   if (pool.length < freeCount) return null;
   const lockedCost = locked.reduce((s, x) => s + x.cost, 0);
   const freeCap = freeCeSlots(input);
@@ -854,7 +855,7 @@ function buildSeeds(pool: ServantInfo[], freeCount: number): ServantInfo[][] {
  */
 export function optimizeMultiStart(input: OptimizeInput): OptimizeResult | null {
   const freeCount = input.ownSlots - input.lockedServants.length;
-  const pool = [...input.freePool];
+  const pool = input.freePool.filter((s) => !s.maxBond);
   if (pool.length < freeCount) return null;
   const seeds = buildSeeds(pool, freeCount);
   const allOptions: (CeItem | null)[] = input.includeSupport

@@ -242,9 +242,7 @@ test("礼装与从者配置在弹窗中打开 / 关闭", async ({ page }) => {
   await openSvConfig(page);
   await expect(page.locator("#svList")).toBeVisible();
   await expect(page.locator("#svSearch")).toBeFocused();
-  await expect(page.locator("#svConfigModal .sv-tip")).toContainText(
-    "未拥有或已满羁绊的从者",
-  );
+  await expect(page.locator("#svConfigModal .sv-tip")).toContainText("未拥有请反选");
   await expect(page.locator("#svConfigModal .sv-toolbar")).toBeVisible();
   const classIcon = page.locator("#svList .class-icon").first();
   await expect(classIcon).toBeVisible();
@@ -268,6 +266,63 @@ test("礼装与从者配置在弹窗中打开 / 关闭", async ({ page }) => {
   await openSvConfig(page);
   await page.locator("#svConfigModal").click({ position: { x: 5, y: 5 } });
   await expect(page.locator("#svConfigModal")).toBeHidden();
+});
+
+test("满羁绊标记: 只能给已持有从者标记, 锁定后显示 不计入加成计算", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  await openSvConfig(page);
+  await page.fill("#svSearch", "所罗门");
+  const row = page.locator('#svList .sv-row[data-title="所罗门(Pretender)"]');
+  await expect(row).toHaveCount(1);
+  await expect(row.locator(".max-bond-btn")).toBeDisabled();
+
+  await row.locator(".sv-owned").check();
+  await expect(row.locator(".max-bond-btn")).toBeEnabled();
+  await row.locator(".max-bond-btn").click();
+  const maxBondRow = page.locator('#svList .sv-row[data-title="所罗门(Pretender)"]');
+  await expect(maxBondRow.locator(".max-bond-btn")).toHaveAttribute("aria-pressed", "true");
+  await expect(maxBondRow.locator(".max-bond-btn")).toHaveText("已满羁绊");
+
+  await maxBondRow.locator("button.lock").click();
+  await expect(page.locator("#lockedBar .locked-chip").first()).toContainText("满羁绊 · 不计入加成计算");
+  expect((await activeSlotConfig(page)).maxBondSv).toEqual(["所罗门(Pretender)"]);
+  await closeSvConfig(page);
+
+  await page.reload();
+  await waitApp(page);
+  await openSvConfig(page);
+  await page.fill("#svSearch", "所罗门");
+  await expect(
+    page.locator('#svList .sv-row[data-title="所罗门(Pretender)"] .max-bond-btn'),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("结果卡快捷『标记羁绊已满』按钮: 与移除持有并排, 标记后按不计入加成计算", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  await page.fill("#ownSlots", "1");
+  await openSvConfig(page);
+  await page.fill("#svSearch", "所罗门");
+  const row = page.locator('#svList .sv-row[data-title="所罗门(Pretender)"]');
+  await row.locator(".sv-owned").check();
+  await closeSvConfig(page);
+
+  const slot = page.locator("#result .team .slot:not(.support-slot)").first();
+  await expect(slot).toBeVisible();
+  const actionRow = slot.locator(".slot-action-row");
+  await expect(actionRow.locator("button.sv-kick")).toHaveText("移除持有");
+  await expect(actionRow.locator("button.sv-maxbond")).toHaveText("标记羁绊已满");
+
+  await openSvConfig(page);
+  await page.fill("#svSearch", "所罗门");
+  await page.locator('#svList .sv-row[data-title="所罗门(Pretender)"] button.lock').click();
+  await closeSvConfig(page);
+  await expect(actionRow.locator("button.sv-kick")).toHaveCount(0); // 已锁定时只有快捷满羁绊按钮
+
+  await actionRow.locator("button.sv-maxbond").click();
+  await expect(slot.locator(".max-bond-tag")).toContainText("满羁绊 · 不计入加成计算");
+  await expect(slot.locator("button.sv-maxbond")).toHaveText("已满羁绊");
 });
 
 test("从者列表: 隐藏未勾选开关", async ({ page }) => {

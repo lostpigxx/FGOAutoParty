@@ -35,6 +35,8 @@ export interface ServantInfo {
   traits: string[];
   /** 用户手动标记的特性 (如 持有灵衣之人) */
   extraTraits: string[];
+  /** 已满羁绊: 仍可被锁定上阵, 但不计羁绊收益、也不计入特性命中数/锁定加成目标 */
+  maxBond?: boolean;
   /**
    * 战斗形象形态 (仅当特性/属性随形象变化, 如 U－奥尔加玛丽)。
    * 有形态时本快照即「形象1」形态 (基准), 列表含全部可选形态 (形象1/2/3/灵衣N)。
@@ -145,10 +147,11 @@ function servantMatchesTraitUncached(s: ServantInfo, trait: string): boolean {
   }
 }
 
-/** 队伍中符合特性条件(任一)的从者数; 无条件则返回全队人数 */
+/** 队伍中符合特性条件(任一)的从者数; 无条件则返回全队人数 (已满羁绊者不计) */
 export function matchCount(party: ServantInfo[], traits: string[]): number {
-  if (traits.length === 0) return party.length;
-  return party.filter((s) => traits.some((t) => servantMatchesTrait(s, t))).length;
+  const eligible = party.filter((s) => !s.maxBond);
+  if (traits.length === 0) return eligible.length;
+  return eligible.filter((s) => traits.some((t) => servantMatchesTrait(s, t))).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -189,11 +192,15 @@ export function servantMatchesAnyForm(info: ServantInfo, trait: string): boolean
   return result;
 }
 
-/** 全队中「任一形态命中」该特性的人数 (搜索引导用) */
+/** 全队中「任一形态命中」该特性的人数 (搜索引导用; 已满羁绊者不计) */
 export function matchCountAnyForm(party: ServantInfo[], traits: string[]): number {
-  if (traits.length === 0) return party.length;
   let count = 0;
   for (const s of party) {
+    if (s.maxBond) continue;
+    if (traits.length === 0) {
+      count += 1;
+      continue;
+    }
     for (const t of traits) {
       if (servantMatchesAnyForm(s, t)) {
         count += 1;
@@ -209,6 +216,7 @@ export function bestFormForCes(
   info: ServantInfo,
   ces: readonly CeItem[],
 ): { bonus: number; formKey: string | null; formLabel: string | null } {
+  if (info.maxBond) return { bonus: 0, formKey: null, formLabel: null };
   const snaps = svSnapshots(info);
   const bonusOf = (s: ServantInfo) => {
     let b = 0;

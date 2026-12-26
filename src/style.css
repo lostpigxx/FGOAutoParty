@@ -322,7 +322,7 @@ details ul { padding-left: 18px; line-height: 1.7; }
     "cb av line2"
     "cb av line3"
     "cb av form"
-    "cb av actions";
+    "actions actions actions";
   gap: 1px 6px;
   align-items: start;
   padding: 5px 8px;
@@ -407,12 +407,40 @@ select.form-sel {
 .sv-actions {
   grid-area: actions;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   align-items: center;
   font-size: 11px;
   color: var(--dim);
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--line);
 }
+.sv-actions .sv-costume-label { flex: 0 0 100%; }
+.sv-actions .max-bond-btn, .sv-actions .lock { flex: 1 1 0; text-align: center; }
 .sv-actions .lock { padding: 1px 8px; font-size: 11px; }
+.sv-actions .max-bond-btn { padding: 1px 8px; font-size: 11px; }
+.sv-actions .max-bond-btn.active {
+  color: var(--rare5);
+  border-color: var(--rare5);
+  background: rgba(242, 166, 60, 0.16);
+}
+.sv-actions .lock.active {
+  color: var(--accent2);
+  border-color: var(--accent2);
+  background: rgba(127, 179, 255, 0.16);
+}
+.max-bond-tag {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--rare5);
+  border-radius: 8px;
+  color: var(--rare5);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 
 .locked-bar {
   display: flex;
@@ -670,6 +698,12 @@ select.form-sel {
 .slot .pos { font-size: 11px; color: var(--dim); }
 .slot .sv { font-weight: 700; font-size: 14px; margin: 2px 0; }
 .slot .sv-cost { color: var(--dim); font-size: 11px; }
+.slot .sv-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.slot .sv-name-row .slot-avatar { margin-right: 0; }
+.slot .slot-cost { color: var(--accent); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.slot .slot-action-row { margin-top: 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.slot .slot-action-row .sv-kick { margin-left: 0; }
+.slot .sv-maxbond { padding: 1px 8px; font-size: 11px; background: none; color: var(--dim); }
 .slot .sv-meta { display: flex; align-items: center; gap: 10px; margin: 2px 0 3px; font-size: 12px; }
 .slot .slot-rarity { font-weight: 700; }
 .slot .slot-class { display: inline-flex; align-items: center; gap: 4px; color: var(--dim); }

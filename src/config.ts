@@ -1,4 +1,4 @@
-// 配置持久化: 序列化 / 解析 / URL 压缩
+// 配置持久化: 序列化 / 解析
 // 持有配置 (礼装、从者、锁定、灵衣反选、设置) 存在 localStorage
 // 注: v1 未发布, 不兼容旧配置; 有 schema 变化直接升 v
 
@@ -38,6 +38,8 @@ export interface PersistedConfig {
   svMode: "owned" | "unowned";
   svList: string[];
   locked: string[];
+  /** 已满羁绊从者: 锁定者仍上阵但不计羁绊收益; 未锁定者不进补位候选池 */
+  maxBondSv?: string[];
   /** 显式反选的灵衣从者 (国服未实装灵衣等); 有灵衣者默认勾上, 此列表内的除外 */
   costumesOff: string[];
   /** 手动锁定的战斗形象: [从者title, 形态key]; 缺省(不在此列表)=自动搜索所有形态 */
@@ -50,6 +52,7 @@ export interface ConfigInput {
   ownedSv: Set<string>;
   allTitles: Set<string>;
   locked: string[];
+  maxBondSv?: string[];
   costumeOffTitles: string[];
   formSel?: Map<string, string>;
 }
@@ -148,6 +151,9 @@ export function buildConfig(input: ConfigInput): PersistedConfig {
   const svMode: "owned" | "unowned" =
     input.ownedSv.size <= unowned.length ? "owned" : "unowned";
   const svList = svMode === "owned" ? [...input.ownedSv] : unowned;
+  const maxBondSv = [...new Set(input.maxBondSv ?? [])].filter(
+    (t) => input.ownedSv.has(t) || input.locked.includes(t),
+  );
   return {
     v: 2,
     settings: { ...input.settings },
@@ -155,6 +161,7 @@ export function buildConfig(input: ConfigInput): PersistedConfig {
     svMode,
     svList,
     locked: [...input.locked],
+    maxBondSv,
     costumesOff: [...input.costumeOffTitles],
     formSel: [...(input.formSel ?? new Map()).entries()],
   };
@@ -165,6 +172,7 @@ export interface ParsedConfig {
   ownedCeIds: Map<string, boolean>;
   ownedSv: Set<string>;
   locked: string[];
+  maxBondSv: string[];
   costumesOff: string[];
   formSel: Map<string, string>;
 }
@@ -228,8 +236,11 @@ export function parseConfig(
     }
     // 锁定意味着已持有
     for (const t of locked) ownedSv.add(t);
+    const maxBondSv = [...new Set(Array.isArray(raw.maxBondSv) ? raw.maxBondSv : [])].filter(
+      (t) => typeof t === "string" && ownedSv.has(t),
+    );
 
-    return { settings, ownedCeIds, ownedSv, locked, costumesOff, formSel };
+    return { settings, ownedCeIds, ownedSv, locked, maxBondSv, costumesOff, formSel };
   } catch {
     return null;
   }

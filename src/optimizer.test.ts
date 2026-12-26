@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { knapsack, knapsackTopK, optimize, optimizePlans, optimizeTopN, type CeItem, type OptimizeInput } from "./optimizer";
-import { servantMatchesTrait, servantPassesFilters, type ServantInfo } from "./data";
+import {
+  knapsack,
+  knapsackTopK,
+  optimize,
+  optimizeLockedBest,
+  optimizePlans,
+  optimizeTopN,
+  type CeItem,
+  type OptimizeInput,
+} from "./optimizer";
+import {
+  bestFormForCes,
+  matchCount,
+  matchCountAnyForm,
+  servantMatchesTrait,
+  servantPassesFilters,
+  type ServantInfo,
+} from "./data";
 
 function svInfo(name: string, over: Partial<ServantInfo> = {}): ServantInfo {
   return {
@@ -90,6 +106,89 @@ describe("特性匹配", () => {
   it("手动标记特性 (灵衣)", () => {
     const s = svInfo("尼禄", { extraTraits: ["持有灵衣之人"] });
     expect(servantMatchesTrait(s, "持有灵衣之人")).toBe(true);
+  });
+});
+
+describe("满羁绊从者", () => {
+  it("不计入特性命中数和特性礼装加成", () => {
+    const normal = svInfo("混沌A", { attr1: "混沌", className: "Archer" });
+    const maxed = svInfo("混沌B", { attr1: "混沌", className: "Saber", maxBond: true });
+    const chaosCe = ce({
+      key: "chaos",
+      name: "混沌且七骑士+20%",
+      cost: 9,
+      bonus: 20,
+      scope: "party",
+      traits: ["混沌且七骑士"],
+    });
+    expect(matchCountAnyForm([normal, maxed], ["混沌且七骑士"])).toBe(1);
+    expect(matchCountAnyForm([normal, maxed], [])).toBe(1);
+    expect(matchCount([normal, maxed], [])).toBe(1);
+    expect(bestFormForCes(maxed, [chaosCe]).bonus).toBe(0);
+  });
+
+  it("满羁绊锁定从者仍占位计 Cost, 但不计加成/特性命中", () => {
+    const maxed = svInfo("满羁绊锁", {
+      cost: 16,
+      attr1: "混沌",
+      className: "Saber",
+      maxBond: true,
+    });
+    const normal = svInfo("可用从者", { cost: 3, attr1: "混沌", className: "Saber" });
+    const other = svInfo("其他从者", { cost: 3, className: "Caster" });
+    const r = optimize(
+      baseInput({
+        ownSlots: 2,
+        maxCes: 1,
+        costLimit: 60,
+        lockedServants: [maxed],
+        freePool: [normal, other],
+        autoPickFree: true,
+        ceItems: [
+          ce({
+            key: "chaos",
+            name: "混沌且七骑士+20%",
+            cost: 6,
+            bonus: 20,
+            scope: "party",
+            traits: ["混沌且七骑士"],
+          }),
+        ],
+      }),
+    );
+    expect(r.feasible).toBe(true);
+    expect(r.servantCost).toBe(19);
+    expect(r.slots[0].servant!.name).toBe("满羁绊锁");
+    expect(r.slots[0].partyBonus).toBe(0);
+    expect(r.slots[1].servant!.name).toBe("可用从者");
+    expect(r.totalPct).toBe(20); // 只有普通从者吃到 20%
+    expect(r.grandTotalPct).toBe(120); // 100 基础只算 1 名可用从者
+  });
+
+  it("未锁定的满羁绊从者从自由池剔除", () => {
+    const maxed = svInfo("满羁绊候选", { cost: 3, maxBond: true });
+    const normal = svInfo("正常候选", { cost: 16 });
+    const r = optimize(
+      baseInput({
+        ownSlots: 1,
+        freePool: [maxed, normal],
+        autoPickFree: true,
+      }),
+    );
+    expect(r.feasible).toBe(true);
+    expect(r.slots[0].servant!.name).toBe("正常候选");
+  });
+
+  it("所有锁定从者满羁绊时, 不生成锁定加成最佳方案", () => {
+    const maxed = svInfo("满羁绊锁", { cost: 16, maxBond: true });
+    const input = baseInput({
+      ownSlots: 2,
+      lockedServants: [maxed],
+      freePool: [svInfo("普通A", { cost: 3 }), svInfo("普通B", { cost: 3 })],
+      autoPickFree: true,
+    });
+    expect(optimizeLockedBest(input)).toBeNull();
+    expect(optimizePlans(input).some((r) => r.isLockedMax)).toBe(false);
   });
 });
 
