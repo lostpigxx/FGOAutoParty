@@ -500,6 +500,7 @@ select.form-sel {
 .slot-row {
   border-bottom: 1px dashed var(--line);
   padding-bottom: 8px;
+  row-gap: 2px;
 }
 .slot-label { color: var(--dim); font-size: 12px; }
 #slotTabs, #teamTabs { align-items: center; }
@@ -509,7 +510,16 @@ select.form-sel {
   line-height: 1.6;
 }
 #slotTabs .slot-chip:hover, #teamTabs .slot-chip:hover { color: var(--text); }
-#slotHint, #teamHint { color: var(--accent2); font-size: 12px; }
+#slotHint, #teamHint {
+  flex: 0 0 100%;
+  min-height: 17px;
+  color: var(--accent2);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 #slotDelete:disabled, #teamDelete:disabled { opacity: 0.45; cursor: not-allowed; }
 #slotDelete:disabled:hover, #teamDelete:disabled:hover { border-color: var(--line); }
 
