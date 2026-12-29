@@ -502,16 +502,16 @@ select.form-sel {
   padding-bottom: 8px;
 }
 .slot-label { color: var(--dim); font-size: 12px; }
-#slotTabs { align-items: center; }
-#slotTabs .slot-chip {
+#slotTabs, #teamTabs { align-items: center; }
+#slotTabs .slot-chip, #teamTabs .slot-chip {
   padding: 2px 10px;
   font-size: 12px;
   line-height: 1.6;
 }
-#slotTabs .slot-chip:hover { color: var(--text); }
-#slotHint { color: var(--accent2); font-size: 12px; }
-#slotDelete:disabled { opacity: 0.45; cursor: not-allowed; }
-#slotDelete:disabled:hover { border-color: var(--line); }
+#slotTabs .slot-chip:hover, #teamTabs .slot-chip:hover { color: var(--text); }
+#slotHint, #teamHint { color: var(--accent2); font-size: 12px; }
+#slotDelete:disabled, #teamDelete:disabled { opacity: 0.45; cursor: not-allowed; }
+#slotDelete:disabled:hover, #teamDelete:disabled:hover { border-color: var(--line); }
 
 .storage-warning {
   display: flex;

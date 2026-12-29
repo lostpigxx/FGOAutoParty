@@ -97,6 +97,47 @@ test("多账号配置槽: 新建 / 切换 / 复制 / 重命名 / 删除 / 刷新
   await expect(page.locator("#costLimit")).toHaveValue("120");
 });
 
+test("配队预设: 锁定+职阶筛选可新建、重命名并快速切换", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+  await expect(page.locator("#teamTabs .team-chip")).toHaveText(["配队 1"]);
+
+  await openSvConfig(page);
+  await page.locator('#classFilter .trait-chip[data-class="Assassin"]').click();
+  await page.fill("#svSearch", "河上彦斋");
+  const row = page.locator('#svList .sv-row[data-title="河上彦斋"]');
+  await row.locator(".sv-owned").check();
+  await row.locator("button.lock").click();
+  await closeSvConfig(page);
+
+  page.once("dialog", (d) => d.accept("杀阶队"));
+  await page.click("#teamRename");
+  await expect(page.locator("#teamTabs .team-chip")).toHaveText(["杀阶队"]);
+
+  await page.click("#teamNew");
+  await expect(page.locator("#teamTabs .team-chip")).toHaveText(["杀阶队", "配队 1"]);
+  await expect(page.locator("#teamTabs .team-chip.active")).toHaveText("配队 1");
+
+  await openSvConfig(page);
+  await page.locator('#classFilter .trait-chip[data-class=""]').click();
+  await page.locator("#lockedBar button.unlock").first().click();
+  await closeSvConfig(page);
+
+  await page.locator("#teamTabs .team-chip").filter({ hasText: /^杀阶队$/ }).click();
+  await expect(page.locator("#teamTabs .team-chip.active")).toHaveText("杀阶队");
+  await openSvConfig(page);
+  await expect(page.locator('#classFilter .trait-chip[data-class="Assassin"]')).toHaveClass(/active/);
+  await expect(page.locator("#lockedBar .locked-chip").first()).toContainText("河上彦斋");
+  await closeSvConfig(page);
+
+  await page.reload();
+  await waitApp(page);
+  await expect(page.locator("#teamTabs .team-chip.active")).toHaveText("杀阶队");
+  await openSvConfig(page);
+  await expect(page.locator('#classFilter .trait-chip[data-class="Assassin"]')).toHaveClass(/active/);
+  await expect(page.locator("#lockedBar .locked-chip").first()).toContainText("河上彦斋");
+});
+
 test("旧版单账号配置自动迁移为 v2 分槽存储", async ({ page }) => {
   await page.goto("/");
   await waitApp(page);

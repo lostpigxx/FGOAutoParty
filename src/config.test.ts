@@ -194,6 +194,41 @@ describe("配置持久化", () => {
     expect(parsed.maxBondSv).toEqual([]);
     expect(parsed.ownedSv).toEqual(new Set(["吉尔伽美什", "玛修"]));
   });
+
+  it("配队预设只保存锁定与职阶筛选, 并可往返; 无配队字段的旧配置自动补配队 1", () => {
+    const input = baseInput();
+    input.settings = { ...input.settings, classFilter: ["Assassin"] };
+    input.teamPresets = [
+      { id: "t1", name: "杀阶队", locked: ["玛修"], classFilter: ["Assassin"] },
+      { id: "t2", name: "空队", locked: [], classFilter: [] },
+    ];
+    input.activeTeamId = "t1";
+    const cfg = buildConfig(input);
+    expect(cfg.teamPresets).toEqual(input.teamPresets);
+    expect(cfg.activeTeamId).toBe("t1");
+
+    const parsed = parseConfig(
+      JSON.stringify(cfg),
+      new Set(["2509", "2052"]),
+      input.allTitles,
+    )!;
+    expect(parsed.teamPresets).toEqual(input.teamPresets);
+    expect(parsed.activeTeamId).toBe("t1");
+
+    const legacy = JSON.parse(JSON.stringify(cfg));
+    delete legacy.teamPresets;
+    delete legacy.activeTeamId;
+    const legacyParsed = parseConfig(
+      JSON.stringify(legacy),
+      new Set(["2509", "2052"]),
+      input.allTitles,
+    )!;
+    expect(legacyParsed.teamPresets).toHaveLength(1);
+    expect(legacyParsed.teamPresets[0].name).toBe("配队 1");
+    expect(legacyParsed.teamPresets[0].locked).toEqual(["玛修"]);
+    expect(legacyParsed.teamPresets[0].classFilter).toEqual(["Assassin"]);
+    expect(legacyParsed.activeTeamId).toBe(legacyParsed.teamPresets[0].id);
+  });
 });
 
 describe("多账号配置槽存储", () => {

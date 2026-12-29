@@ -36,6 +36,14 @@
           <button id="slotDelete" class="mini" title="删除当前账号配置槽（至少保留一个）">删除</button>
           <span id="slotHint" class="meta"></span>
         </div>
+        <div class="row slot-row team-row">
+          <span class="slot-label">配队配置</span>
+          <span id="teamTabs" class="trait-chips"></span>
+          <button id="teamNew" class="mini" title="以当前锁定从者与职阶筛选新建一个配队并切换">新建</button>
+          <button id="teamRename" class="mini" title="重命名当前配队">重命名</button>
+          <button id="teamDelete" class="mini" title="删除当前配队（至少保留一个）">删除</button>
+          <span id="teamHint" class="meta"></span>
+        </div>
         <div id="storageWarning" class="storage-warning" role="alert" hidden>
           <span id="storageWarningText"></span>
           <button id="storageWarningClose" class="mini" type="button" title="关闭提示">×</button>
@@ -124,6 +132,7 @@
           <li><strong>职阶 / 特性 / 稀有度筛选约束整个队伍</strong>：被筛掉的从者不会出现在推荐队伍中——<strong>锁定的从者同样受约束</strong>，不满足筛选时会被移出计算并在结果中提示（放宽筛选后自动恢复）。</li>
           <li id="refreshDataHelp">「一键更新数据」会重新抓取 Mooncell（约 2~3 分钟），结果保存在本地 <code>data/</code> 与 <code>public/data/</code>，之后无需再爬。</li>
           <li><strong>多账号配置槽</strong>：上方「账号配置」可新建 / 复制 / 重命名 / 删除多个配置槽，点击槽名即可切换账号。每个槽的持有礼装/从者、锁定、灵衣、战斗形象与全部设置彼此独立并自动保存；「重置配置」只重置当前槽，旧版单账号配置会自动迁移为「账号 1」。</li>
+          <li><strong>配队配置</strong>：可保存多个配队，每个配队只记录「锁定从者」与「职阶筛选」。点击配队名即可快速切换；修改锁定或职阶筛选会自动保存到当前配队。新建会复制当前配队的锁定与职阶到新配队，支持重命名和删除，其它账号设置不受切换影响。</li>
           <li><strong>多标签页</strong>：每个账号配置槽单独存储，不同标签页可以查看不同账号，修改会自动同步；每个标签页记住自己的当前账号（刷新不丢）。</li>
           <li><strong>备份与导入</strong>：「导出配置 / 导入配置」可备份或恢复单个账号配置；「导出全部账号 / 导入全部账号」可备份全部配置槽（导入为追加，不覆盖现有账号）。导入单账号文件时可选择「新建账号槽（推荐）」或「覆盖当前账号」。</li>
           <li><strong>礼装卡面</strong>：已转换为 WebP 缩小体积；礼装列表/结果中优先加载 WebP，未转换的新图会自动回退 PNG。</li>

@@ -5,6 +5,14 @@
 /** 佩戴礼装列表排序方式 */
 export type CeSortMode = "bonus" | "cost" | "name";
 
+/** 配队快捷预设: 只保存锁定从者与职阶筛选 */
+export interface TeamPreset {
+  id: string;
+  name: string;
+  locked: string[];
+  classFilter: string[];
+}
+
 export interface PersistedConfig {
   v: 2;
   settings: {
@@ -38,6 +46,9 @@ export interface PersistedConfig {
   svMode: "owned" | "unowned";
   svList: string[];
   locked: string[];
+  /** 配队快捷预设 (锁定从者 + 职阶筛选) */
+  teamPresets?: TeamPreset[];
+  activeTeamId?: string;
   /** 已满羁绊从者: 锁定者仍上阵但不计羁绊收益; 未锁定者不进补位候选池 */
   maxBondSv?: string[];
   /** 显式反选的灵衣从者 (国服未实装灵衣等); 有灵衣者默认勾上, 此列表内的除外 */
@@ -52,6 +63,8 @@ export interface ConfigInput {
   ownedSv: Set<string>;
   allTitles: Set<string>;
   locked: string[];
+  teamPresets?: TeamPreset[];
+  activeTeamId?: string;
   maxBondSv?: string[];
   costumeOffTitles: string[];
   formSel?: Map<string, string>;
@@ -154,6 +167,12 @@ export function buildConfig(input: ConfigInput): PersistedConfig {
   const maxBondSv = [...new Set(input.maxBondSv ?? [])].filter(
     (t) => input.ownedSv.has(t) || input.locked.includes(t),
   );
+  const teamPresets = (input.teamPresets ?? []).map((t) => ({
+    id: t.id,
+    name: t.name,
+    locked: [...t.locked],
+    classFilter: [...t.classFilter],
+  }));
   return {
     v: 2,
     settings: { ...input.settings },
@@ -161,6 +180,8 @@ export function buildConfig(input: ConfigInput): PersistedConfig {
     svMode,
     svList,
     locked: [...input.locked],
+    teamPresets,
+    activeTeamId: input.activeTeamId || teamPresets[0]?.id || "",
     maxBondSv,
     costumesOff: [...input.costumeOffTitles],
     formSel: [...(input.formSel ?? new Map()).entries()],
@@ -172,6 +193,8 @@ export interface ParsedConfig {
   ownedCeIds: Map<string, boolean>;
   ownedSv: Set<string>;
   locked: string[];
+  teamPresets: TeamPreset[];
+  activeTeamId: string;
   maxBondSv: string[];
   costumesOff: string[];
   formSel: Map<string, string>;
@@ -239,8 +262,59 @@ export function parseConfig(
     const maxBondSv = [...new Set(Array.isArray(raw.maxBondSv) ? raw.maxBondSv : [])].filter(
       (t) => typeof t === "string" && ownedSv.has(t),
     );
+    const teamPresets: TeamPreset[] = [];
+    const seenTeamIds = new Set<string>();
+    if (Array.isArray(raw.teamPresets)) {
+      for (const item of raw.teamPresets as unknown[]) {
+        if (!item || typeof item !== "object") continue;
+        const t = item as Partial<TeamPreset>;
+        if (typeof t.id !== "string" || !t.id || seenTeamIds.has(t.id)) continue;
+        seenTeamIds.add(t.id);
+        teamPresets.push({
+          id: t.id,
+          name:
+            (typeof t.name === "string" ? t.name.trim().slice(0, 40) : "") || "未命名配队",
+          locked: [
+            ...new Set(
+              (Array.isArray(t.locked) ? t.locked : []).filter(
+                (x): x is string => typeof x === "string" && allTitles.has(x),
+              ),
+            ),
+          ].slice(0, 6),
+          classFilter: [
+            ...new Set(
+              (Array.isArray(t.classFilter) ? t.classFilter : []).filter(
+                (x): x is string => typeof x === "string",
+              ),
+            ),
+          ],
+        });
+      }
+    }
+    // 老配置没有配队信息: 用当前锁定从者和职阶筛选创建「配队 1」
+    if (teamPresets.length === 0) {
+      teamPresets.push({
+        id: "team-default",
+        name: "配队 1",
+        locked: [...locked],
+        classFilter: [...settings.classFilter],
+      });
+    }
+    const activeTeamId = teamPresets.some((t) => t.id === raw.activeTeamId)
+      ? (raw.activeTeamId as string)
+      : teamPresets[0].id;
 
-    return { settings, ownedCeIds, ownedSv, locked, maxBondSv, costumesOff, formSel };
+    return {
+      settings,
+      ownedCeIds,
+      ownedSv,
+      locked,
+      teamPresets,
+      activeTeamId,
+      maxBondSv,
+      costumesOff,
+      formSel,
+    };
   } catch {
     return null;
   }

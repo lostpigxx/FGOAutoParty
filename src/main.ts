@@ -26,6 +26,7 @@ import {
   type PersistedConfig,
   type SlotIndex,
   type SlotStore,
+  type TeamPreset,
 } from "./config";
 import type { Ce, Servant } from "./types";
 
@@ -61,6 +62,9 @@ const state = {
   ownedCes: new Map<string, boolean>(),
   ownedSv: new Set<string>(),
   locked: [] as string[],
+  /** 配队快捷预设: 只改锁定从者与职阶筛选, 属于当前账号配置槽 */
+  teamPresets: [] as TeamPreset[],
+  activeTeamId: "",
   /** 已满羁绊从者: 锁定者仍上阵并计 Cost, 但不计羁绊加成 */
   maxBondSv: new Set<string>(),
   extraTraits: new Map<string, string[]>(),
@@ -581,12 +585,16 @@ function currentViewFilters(): ServantViewFilters {
 
 /** 当前 state 的完整配置快照 (v2) */
 function snapshotConfig(): PersistedConfig {
+  ensureTeamPreset();
+  syncActiveTeamPreset();
   return buildConfig({
     settings: currentSettings(),
     ownedCes: state.ownedCes,
     ownedSv: state.ownedSv,
     allTitles: allTitles(),
     locked: state.locked,
+    teamPresets: state.teamPresets,
+    activeTeamId: state.activeTeamId,
     maxBondSv: [...state.maxBondSv],
     costumeOffTitles: currentCostumesOff(),
     formSel: currentFormSel(),
@@ -595,6 +603,53 @@ function snapshotConfig(): PersistedConfig {
 
 function activeSlot(): ConfigSlot | undefined {
   return slotStore.slots.find((s) => s.id === slotStore.activeId);
+}
+
+function activeTeamPreset(): TeamPreset | undefined {
+  return state.teamPresets.find((t) => t.id === state.activeTeamId);
+}
+
+/** 老配置/空状态没有配队信息时, 用当前锁定与职阶筛选创建第一个配队 */
+function ensureTeamPreset() {
+  if (state.teamPresets.length === 0) {
+    state.teamPresets.push({
+      id: newTeamId(),
+      name: nextTeamName(),
+      locked: [...state.locked],
+      classFilter: [...state.classFilter],
+    });
+    state.activeTeamId = state.teamPresets[0].id;
+    return;
+  }
+  if (!state.teamPresets.some((t) => t.id === state.activeTeamId)) {
+    state.activeTeamId = state.teamPresets[0].id;
+  }
+}
+
+/** 当前配队只保存这两项; 其它设置属于整个账号配置 */
+function syncActiveTeamPreset() {
+  const team = activeTeamPreset();
+  if (!team) return;
+  team.locked = [...state.locked];
+  team.classFilter = [...state.classFilter];
+}
+
+function newTeamId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `team-${crypto.randomUUID()}`;
+    }
+  } catch {
+    /* 回退 */
+  }
+  return `team-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function nextTeamName(): string {
+  for (let i = 1; ; i++) {
+    const name = `配队 ${i}`;
+    if (!state.teamPresets.some((t) => t.name === name)) return name;
+  }
 }
 
 /** 页面顶部显示持久化相关警告 (保存失败 / 存储损坏), 用户可手动关闭 */
@@ -722,6 +777,13 @@ function applyParsed(p: ParsedConfig) {
   );
   state.ownedSv = p.ownedSv;
   state.locked = p.locked;
+  state.teamPresets = p.teamPresets.map((t) => ({
+    id: t.id,
+    name: t.name,
+    locked: [...t.locked],
+    classFilter: [...t.classFilter],
+  }));
+  state.activeTeamId = p.activeTeamId;
   state.maxBondSv = new Set(p.maxBondSv);
   state.formSel = new Map(p.formSel);
   // 灵衣: 有灵衣者默认勾上 (视为已解锁), 显式反选的除外
@@ -735,6 +797,7 @@ function applyParsed(p: ParsedConfig) {
   syncSettingsInputs();
   renderClassChips();
   renderTraitChips();
+  renderTeamTabs();
   renderSupportOptions();
 }
 
@@ -1127,6 +1190,39 @@ function renderSlotTabs() {
   $<HTMLButtonElement>("slotDelete").disabled = slotStore.slots.length <= 1;
 }
 
+function teamPresetTitle(team: TeamPreset): string {
+  const cls = team.classFilter.length ? team.classFilter.join(" / ") : "职阶不限";
+  const locked = team.locked.length ? `锁定 ${team.locked.join("、")}` : "未锁定从者";
+  return `切换到配队「${team.name}」：${cls} · ${locked}`;
+}
+
+function renderTeamTabs() {
+  const tabs = $<HTMLSpanElement>("teamTabs");
+  tabs.innerHTML = state.teamPresets
+    .map(
+      (t) =>
+        `<button type="button" class="trait-chip slot-chip team-chip ${t.id === state.activeTeamId ? "active" : ""}" data-team-id="${escAttr(t.id)}" title="${escAttr(teamPresetTitle(t))}">${esc(t.name)}</button>`,
+    )
+    .join("");
+  $<HTMLButtonElement>("teamDelete").disabled = state.teamPresets.length <= 1;
+}
+
+/** 切换配队: 只替换「锁定从者」与「职阶筛选」, 其它账号设置保持不变 */
+function switchTeam(id: string) {
+  if (!id || id === state.activeTeamId) return;
+  const next = state.teamPresets.find((t) => t.id === id);
+  if (!next) return;
+  persist(); // 先把当前状态写回当前配队
+  state.activeTeamId = id;
+  state.locked = [...next.locked];
+  state.classFilter = new Set(next.classFilter);
+  renderClassChips();
+  renderTeamTabs();
+  renderServantList();
+  recalcNow();
+  showHint("teamHint", `已切换到配队「${next.name}」`);
+}
+
 /** 槽变化后刷新所有配置相关视图 (不负责应用配置/重算) */
 function refreshAfterSlotChange() {
   renderSupportOptions();
@@ -1232,6 +1328,74 @@ function bindSlotButtons() {
     refreshAfterSlotChange();
     recalcNow();
       slotHint(`已删除「${cur.name}」，当前账号「${next.name}」`);
+  });
+}
+
+function bindTeamButtons() {
+  $<HTMLSpanElement>("teamTabs").addEventListener("click", (e) => {
+    const chip = (e.target as HTMLElement).closest("button.team-chip") as HTMLButtonElement | null;
+    if (!chip) return;
+    switchTeam(chip.dataset.teamId ?? "");
+  });
+
+  $<HTMLButtonElement>("teamNew").addEventListener("click", () => {
+    persist();
+    const team: TeamPreset = {
+      id: newTeamId(),
+      name: nextTeamName(),
+      locked: [...state.locked],
+      classFilter: [...state.classFilter],
+    };
+    state.teamPresets.push(team);
+    state.activeTeamId = team.id;
+    renderTeamTabs();
+    recalcNow();
+    showHint("teamHint", `已新建配队「${team.name}」并切换（继承当前锁定与职阶筛选）`);
+  });
+
+  $<HTMLButtonElement>("teamRename").addEventListener("click", () => {
+    const cur = activeTeamPreset();
+    if (!cur) return;
+    const input = window.prompt("重命名当前配队：", cur.name);
+    if (input === null) return;
+    const name = input.trim().slice(0, 40);
+    if (!name) {
+      showHint("teamHint", "配队名称不能为空");
+      return;
+    }
+    if (name === cur.name) return;
+    if (state.teamPresets.some((t) => t.id !== cur.id && t.name === name)) {
+      showHint("teamHint", `已存在同名配队「${name}」`);
+      return;
+    }
+    cur.name = name;
+    persist();
+    renderTeamTabs();
+    showHint("teamHint", `已重命名为「${name}」`);
+  });
+
+  $<HTMLButtonElement>("teamDelete").addEventListener("click", () => {
+    if (state.teamPresets.length <= 1) {
+      showHint("teamHint", "至少保留一个配队");
+      return;
+    }
+    const cur = activeTeamPreset();
+    if (!cur) return;
+    if (!window.confirm(`确定删除配队「${cur.name}」？\n其保存的锁定从者与职阶筛选将一并删除。`)) {
+      return;
+    }
+    persist();
+    const idx = state.teamPresets.findIndex((t) => t.id === cur.id);
+    state.teamPresets.splice(idx, 1);
+    const next = state.teamPresets[Math.min(idx, state.teamPresets.length - 1)];
+    state.activeTeamId = next.id;
+    state.locked = [...next.locked];
+    state.classFilter = new Set(next.classFilter);
+    renderClassChips();
+    renderTeamTabs();
+    renderServantList();
+    recalcNow();
+    showHint("teamHint", `已删除配队「${cur.name}」，当前配队「${next.name}」`);
   });
 }
 
@@ -1405,12 +1569,15 @@ function bindConfigButtons() {
     state.rarityFilter = new Set(["1", "2", "3", "4", "5"]);
     state.hideUnchecked = false;
     state.ceSort = "bonus";
+    state.teamPresets = [{ id: newTeamId(), name: "配队 1", locked: [], classFilter: [] }];
+    state.activeTeamId = state.teamPresets[0].id;
     syncSettingsInputs();
     renderClassChips();
     renderTraitChips();
     renderSupportOptions();
     renderCeList();
     renderServantList();
+    renderTeamTabs();
     recalcNow();
     hint("当前账号配置已重置为默认（其他账号配置槽不受影响）");
   });
@@ -2414,12 +2581,14 @@ async function main() {
     applyActiveSlotConfig();
 
     renderSlotTabs();
+    renderTeamTabs();
     renderTraitChips();
     renderCeList();
     renderServantList();
     bindEvents();
     bindRefreshButton();
     bindSlotButtons();
+    bindTeamButtons();
     bindConfigButtons();
     bindConfigModals();
     bindStorageSync();
