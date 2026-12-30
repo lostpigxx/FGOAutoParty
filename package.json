@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "serve": "node server.mjs",
     "scrape": "python3 scraper/fetch_mooncell.py",
+    "map": "node scripts/build-svt-map.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test"
   },

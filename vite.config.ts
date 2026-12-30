@@ -1,14 +1,15 @@
 import { defineConfig, type Plugin } from "vite";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { dataStatus, refreshData } from "./server/refresh.mjs";
 
 /** 内容版本号: 数据变化时 URL 变化, 让浏览器可以长期缓存快照 JSON */
 function dataVersion(): string {
   const hash = createHash("sha256");
-  for (const f of ["ces.json", "servants.json"]) {
-    hash.update(readFileSync(path.join(process.cwd(), "public/data", f)));
+  for (const f of ["ces.json", "servants.json", "svt-map.json"]) {
+    const file = path.join(process.cwd(), "public/data", f);
+    if (existsSync(file)) hash.update(readFileSync(file));
   }
   return hash.digest("hex").slice(0, 12);
 }

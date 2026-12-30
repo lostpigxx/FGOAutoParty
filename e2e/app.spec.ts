@@ -649,3 +649,52 @@ test("导出全部账号 / 导入全部账号 (追加, 不覆盖)", async ({ pag
   await expect(page.locator("#costLimit")).toHaveValue("120");
   expect(await storedCosts(page)).toEqual({ "账号 1": 116, "账号 2": 100, "账号 3": 120 });
 });
+
+test("导入抓包 JSON: 新建账号槽，识别持有从者与满破 5★ 羁绊礼装", async ({ page }) => {
+  await page.goto("/");
+  await waitApp(page);
+
+  const capture = {
+    response: [{ nid: "login", resCode: "00", success: {} }],
+    cache: {
+      serverTime: 1795425508,
+      replaced: {
+        userSvt: [
+          { svtId: "100100", limitCount: "4" }, // 阿尔托莉雅·潘德拉贡
+          { svtId: "200100", limitCount: "4" }, // 卫宫
+          { svtId: "9401970", limitCount: 3 }, // 迦勒底午餐时光，未满破 → 不计入
+          { svtId: "9403520", limitCount: 4 }, // 迦勒底午茶时光，满破 → 计入 910
+          { svtId: "9406740", limitCount: 4 }, // 梦想衣橱，满破但加成 2.5% → 计算器过滤
+          { svtId: "9501300", limitCount: 0 }, // 芙芙（未映射，应忽略）
+        ],
+      },
+    },
+  };
+  await page.setInputFiles("#importCaptureFile", {
+    name: "capture.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(capture)),
+  });
+
+  await expect(page.locator("#choiceModal")).toBeVisible();
+  await expect(page.locator("#choiceText")).toContainText("持有从者 2 名、5★ 满破羁绊礼装 1 张");
+  await expect(page.locator("#choiceText")).toContainText(
+    "另有 1 张 5★ 满破羁绊礼装因加成低于 5% 被计算器过滤",
+  );
+  await page.click("#choiceA");
+
+  await expect(page.locator("#slotTabs .slot-chip.active")).toContainText("抓包导入");
+  await expect(page.locator("#slotTabs .slot-chip")).toHaveCount(2);
+  await expect(page.locator("#configHint")).toContainText("2 名从者、1 张 5★ 满破羁绊礼装");
+  const cfg = await activeSlotConfig(page);
+  expect(cfg.ownedCes).toEqual([["910", true]]);
+  expect(cfg.svMode).toBe("owned");
+  expect([...cfg.svList].sort()).toEqual(["卫宫", "阿尔托莉雅·潘德拉贡"].sort());
+  // 原始抓包内容不应被写入 localStorage
+  const leaked = await page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith("fgo-bond-"))
+      .some((k) => /friendCode|userSvt|rkchannel/.test(localStorage.getItem(k) ?? "")),
+  );
+  expect(leaked).toBe(false);
+});

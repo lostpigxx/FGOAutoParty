@@ -28,6 +28,7 @@ import {
   type SlotStore,
   type TeamPreset,
 } from "./config";
+import { parseCaptureJson, type SvtIdMap } from "./capture";
 import type { Ce, Servant } from "./types";
 
 /** 公开部署的纯静态构建 (vite build --mode static): 不调用会写盘的数据更新接口 */
@@ -82,6 +83,8 @@ let catalog: BondCeCatalog[] = [];
 let catalogById = new Map<string, BondCeCatalog>();
 let servants: Servant[] = [];
 let servantsByTitle = new Map<string, Servant>();
+/** 抓包导入用的 svtId 映射；加载失败时为 null（不影响主界面） */
+let svtMap: SvtIdMap | null = null;
 
 // ---------------------------------------------------------------------------
 // 工具
@@ -482,9 +485,10 @@ async function loadVisitorCount() {
 async function loadData(forceFresh = false) {
   // 生产构建用内容版本号做 URL, 让浏览器长期缓存; 开发/手动刷新时强制取最新
   const suffix = import.meta.env.DEV || forceFresh ? `?t=${Date.now()}` : `?v=${DATA_VERSION}`;
-  const [cesRes, svRes] = await Promise.all([
+  const [cesRes, svRes, mapRes] = await Promise.all([
     fetch(`data/ces.json${suffix}`),
     fetch(`data/servants.json${suffix}`),
+    fetch(`data/svt-map.json${suffix}`).catch(() => null),
   ]);
   if (!cesRes.ok || !svRes.ok) throw new Error("数据文件加载失败");
   const ces: Ce[] = await cesRes.json();
@@ -498,6 +502,11 @@ async function loadData(forceFresh = false) {
   state.extraTraits = new Map(
     svs.filter((s) => s.hasCostume).map((s) => [s.title, ["持有灵衣之人"]]),
   );
+  try {
+    svtMap = mapRes && mapRes.ok ? ((await mapRes.json()) as SvtIdMap) : null;
+  } catch {
+    svtMap = null;
+  }
 }
 
 /** 重新加载数据 (数据更新后调用, 会重新套用已保存的配置) */
@@ -862,8 +871,11 @@ function nextAccountName(): string {
   }
 }
 
-/** 新建空账号的默认配置 (与首次打开页面时的初始状态一致) */
-function defaultSlotConfig(): PersistedConfig {
+/** 新建账号的默认配置 (与首次打开页面时的初始状态一致; 可选带入已持有从者/礼装) */
+function defaultSlotConfig(
+  ownedSv: Set<string> = new Set(),
+  ownedCes: Map<string, boolean> = new Map(),
+): PersistedConfig {
   return buildConfig({
     settings: {
       costLimit: 116,
@@ -882,8 +894,8 @@ function defaultSlotConfig(): PersistedConfig {
       hideUnchecked: false,
       ceSort: "bonus",
     },
-    ownedCes: new Map(),
-    ownedSv: new Set(),
+    ownedCes,
+    ownedSv,
     allTitles: allTitles(),
     locked: [],
     maxBondSv: [],
@@ -1533,6 +1545,40 @@ function overwriteCurrentSlot(parsed: ParsedConfig) {
   recalcNow();
 }
 
+/** 抓包快照时间格式化为 YYYY-MM-DD HH:mm（本地时区） */
+function formatCaptureTime(ts: number | null): string {
+  if (ts === null) return "";
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 抓包导入新建账号槽时的名称（带快照日期） */
+function captureSlotName(ts: number | null): string {
+  if (ts === null) return "抓包导入";
+  const d = new Date(ts * 1000);
+  if (Number.isNaN(d.getTime())) return "抓包导入";
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `抓包导入 ${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** 用抓包快照的持有数据覆盖当前账号；锁定/满羁绊只保留快照中仍持有的从者 */
+function overwriteCurrentWithCapture(titles: string[], ceIds: string[]) {
+  state.ownedSv = new Set(titles);
+  state.ownedCes = new Map(ceIds.map((id) => [id, true] as [string, boolean]));
+  state.locked = state.locked.filter((t) => state.ownedSv.has(t));
+  state.teamPresets = state.teamPresets.map((t) => ({
+    ...t,
+    locked: t.locked.filter((x) => state.ownedSv.has(x)),
+  }));
+  state.maxBondSv = new Set([...state.maxBondSv].filter((t) => state.ownedSv.has(t)));
+  ensureTeamPreset();
+  refreshAfterSlotChange();
+  renderTeamTabs();
+  recalcNow();
+}
+
 function bindConfigButtons() {
   $<HTMLButtonElement>("storageWarningClose").addEventListener("click", () => {
     $<HTMLDivElement>("storageWarning").hidden = true;
@@ -1677,6 +1723,86 @@ function bindConfigButtons() {
         hint("导入全部账号失败：文件不是有效的账号备份 JSON（可先用「导出全部账号」生成）");
       }
       importAllInput.value = "";
+    };
+    reader.readAsText(f, "utf-8");
+  });
+}
+
+/** 导入 FGO 登录/统计 JSON: 本地解析持有从者与 5★ 满破羁绊礼装 */
+function bindCaptureImport() {
+  const btn = $<HTMLButtonElement>("importCapture");
+  const fileInput = $<HTMLInputElement>("importCaptureFile");
+  btn.addEventListener("click", () => {
+    if (!svtMap || typeof svtMap.servants !== "object" || typeof svtMap.ces !== "object") {
+      hint("导入抓包失败：缺少 data/svt-map.json（可运行 npm run map 生成）");
+      return;
+    }
+    fileInput.click();
+  });
+
+  fileInput.addEventListener("change", () => {
+    const f = fileInput.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        if (!svtMap) throw new Error("缺少 svtId 映射数据");
+        const res = parseCaptureJson(String(reader.result ?? ""), svtMap);
+        const titles = res.ownedServantTitles.filter((t) => allTitles().has(t));
+        const mappedCeIds = res.ownedCeIds.filter((id) => catalogById.has(id));
+        const usableCeIds = mappedCeIds.filter((id) => {
+          const c = catalogById.get(id);
+          return !!c && ownEquipUsable(c);
+        });
+        const filteredCe = mappedCeIds.length - usableCeIds.length;
+        if (titles.length === 0 && usableCeIds.length === 0) {
+          throw new Error("没有识别到可导入的持有从者或可用羁绊礼装");
+        }
+
+        const when = formatCaptureTime(res.snapshotTime);
+        const curName = activeSlot()?.name ?? "";
+        const detail = [
+          `文件「${f.name}」已在本机解析${when ? `（快照时间 ${when}）` : ""}：`,
+          `持有从者 ${titles.length} 名、5★ 满破羁绊礼装 ${usableCeIds.length} 张。`,
+        ];
+        if (filteredCe > 0) {
+          detail.push(`另有 ${filteredCe} 张 5★ 满破羁绊礼装因加成低于 5% 被计算器过滤。`);
+        }
+        detail.push(
+          "",
+          `「新建账号槽」会保留现有账号；「覆盖当前账号」只替换当前「${curName}」的持有从者/礼装，不在快照中的锁定与满羁绊标记会被移除，其余设置保留。`,
+          "原始文件包含账号快照，本工具只在本地读取，不会保存或上传它。",
+        );
+        const choice = await askChoice({
+          title: "导入抓包数据",
+          text: detail.join("\n"),
+          a: "新建账号槽（推荐）",
+          b: `覆盖当前账号「${curName}」`,
+        });
+        if (choice === "a") {
+          const config = defaultSlotConfig(
+            new Set(titles),
+            new Map(usableCeIds.map((id) => [id, true] as [string, boolean])),
+          );
+          if (importConfigAsNewSlot(captureSlotName(res.snapshotTime), config)) {
+            hint(
+              `已新建账号槽「${activeSlot()?.name ?? ""}」：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装`,
+            );
+          }
+        } else if (choice === "b") {
+          overwriteCurrentWithCapture(titles, usableCeIds);
+          hint(
+            `已覆盖当前账号「${curName}」的持有数据：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装`,
+          );
+        }
+      } catch (e) {
+        hint(`导入抓包失败：${e instanceof Error ? e.message : "无法解析该文件"}`);
+      }
+      fileInput.value = "";
+    };
+    reader.onerror = () => {
+      hint("导入抓包失败：文件读取失败");
+      fileInput.value = "";
     };
     reader.readAsText(f, "utf-8");
   });
@@ -2590,6 +2716,7 @@ async function main() {
     bindSlotButtons();
     bindTeamButtons();
     bindConfigButtons();
+    bindCaptureImport();
     bindConfigModals();
     bindStorageSync();
     void loadDataStatus();

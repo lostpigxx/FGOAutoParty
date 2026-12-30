@@ -49,6 +49,7 @@
 - 配置保存失败或检测到损坏数据时会显示红色警告；损坏的原始数据会备份到 `*.corrupt-*` 键，避免被直接覆盖
 - 「导出配置 / 导入配置」：单账号 JSON；导入时可选择「新建账号槽（推荐）」或「覆盖当前账号」
 - 「导出全部账号 / 导入全部账号」：备份全部配置槽；导入为**追加**，不会覆盖现有账号
+- **从抓包导入持有数据**：「导入抓包」读取 FGO 登录响应 / fgo-stat-exporter 统计 JSON（已解码 JSON，或国服/台服 base64 响应体），在浏览器本地解析并勾选持有从者与 5★ 满破羁绊礼装（加成 <5% 的礼装仍会被计算器过滤）。可新建账号槽（推荐）或只覆盖当前账号的持有数据；后者会移除快照中已不存在的锁定/满羁绊标记。原始文件不会上传或保存；`config/` 已加入 `.gitignore`，请勿提交账号快照
 
 ## 使用
 
@@ -116,6 +117,7 @@ nginx -t && systemctl reload nginx
   - 爬虫同步写入 `data/`、`public/data/`（含礼装卡面 `ce-img/`、从者头像 `sv-avatar/`），生产构建的 `dist/data/` 需重新打包或一键更新时同步
   - 礼装卡面若本机 Python 安装了 Pillow，会自动转成 WebP（约降至 1/7）；未安装时保存 PNG，前端自动兼容两种格式
 - 命令行方式：`npm run scrape`
+- **抓包导入映射**：本地 Mooncell 数据没有游戏 `svtId`，因此额外维护 `data/svt-map.json`（同步到 `public/data/`）：从者按 `collectionNo`、5★ 羁绊礼装按 `jpName`（回退中文名）对齐 Atlas Academy 公开主数据。数据更新后若新增了从者/礼装，可运行 `npm run map` 重新生成（需联网）
 - 页面显示数据最后更新时间（`GET /api/status`）
 
 ## 结构
@@ -131,11 +133,14 @@ src/data.ts                 特性匹配 / 形态快照 / 礼装目录 / 礼装�
 src/optimizer.ts            核心优化器 (多起点 + 0/1 背包 + 交替迭代 + 形态精确枚举)
 src/optimizer.worker.ts     优化器 Web Worker 入口
 src/config.ts               配置序列化 / 解析 / 多账号配置槽解析 (localStorage)
+src/capture.ts              FGO 抓包/统计 JSON 解析 (只提取持有从者与满破羁绊礼装)
 src/main.ts                 UI (vanilla TS)
 src/*.test.ts               测试
 e2e/app.spec.ts             Playwright 浏览器端到端测试
 playwright.config.ts        Playwright 配置 (自动启动 Vite 开发服务器)
 scripts/release.mjs         发布打包 (build + 组装 + zip, 输出 release/)
+scripts/build-svt-map.mjs   生成 svtId 映射 (Atlas Academy 主数据 → data/svt-map.json)
+config/                     本地账号抓包/统计 JSON (已 gitignore, 切勿提交或分享)
 ```
 
 ## 优化算法
