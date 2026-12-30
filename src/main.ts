@@ -871,10 +871,11 @@ function nextAccountName(): string {
   }
 }
 
-/** 新建账号的默认配置 (与首次打开页面时的初始状态一致; 可选带入已持有从者/礼装) */
+/** 新建账号的默认配置 (与首次打开页面时的初始状态一致; 可选带入持有从者/礼装/满羁绊标记) */
 function defaultSlotConfig(
   ownedSv: Set<string> = new Set(),
   ownedCes: Map<string, boolean> = new Map(),
+  maxBondSv: Iterable<string> = [],
 ): PersistedConfig {
   return buildConfig({
     settings: {
@@ -898,7 +899,7 @@ function defaultSlotConfig(
     ownedSv,
     allTitles: allTitles(),
     locked: [],
-    maxBondSv: [],
+    maxBondSv: [...maxBondSv],
     costumeOffTitles: [],
     formSel: new Map(),
   });
@@ -1563,8 +1564,15 @@ function captureSlotName(ts: number | null): string {
   return `抓包导入 ${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/** 用抓包快照的持有数据覆盖当前账号；锁定/满羁绊只保留快照中仍持有的从者 */
-function overwriteCurrentWithCapture(titles: string[], ceIds: string[]) {
+/**
+ * 用抓包快照的持有数据覆盖当前账号。
+ * maxBondTitles 为 null 表示文件不含羁绊数据，保持当前满羁绊标记（仅移除不再持有的）。
+ */
+function overwriteCurrentWithCapture(
+  titles: string[],
+  ceIds: string[],
+  maxBondTitles: string[] | null,
+) {
   state.ownedSv = new Set(titles);
   state.ownedCes = new Map(ceIds.map((id) => [id, true] as [string, boolean]));
   state.locked = state.locked.filter((t) => state.ownedSv.has(t));
@@ -1572,7 +1580,10 @@ function overwriteCurrentWithCapture(titles: string[], ceIds: string[]) {
     ...t,
     locked: t.locked.filter((x) => state.ownedSv.has(x)),
   }));
-  state.maxBondSv = new Set([...state.maxBondSv].filter((t) => state.ownedSv.has(t)));
+  state.maxBondSv =
+    maxBondTitles === null
+      ? new Set([...state.maxBondSv].filter((t) => state.ownedSv.has(t)))
+      : new Set(maxBondTitles.filter((t) => state.ownedSv.has(t)));
   ensureTeamPreset();
   refreshAfterSlotChange();
   renderTeamTabs();
@@ -1728,7 +1739,7 @@ function bindConfigButtons() {
   });
 }
 
-/** 导入 FGO 登录/统计 JSON: 本地解析持有从者与 5★ 满破羁绊礼装 */
+/** 导入 FGO 登录/统计 JSON: 本地解析持有从者、5★ 满破羁绊礼装与满羁绊从者 */
 function bindCaptureImport() {
   const btn = $<HTMLButtonElement>("importCapture");
   const fileInput = $<HTMLInputElement>("importCaptureFile");
@@ -1749,6 +1760,7 @@ function bindCaptureImport() {
         if (!svtMap) throw new Error("缺少 svtId 映射数据");
         const res = parseCaptureJson(String(reader.result ?? ""), svtMap);
         const titles = res.ownedServantTitles.filter((t) => allTitles().has(t));
+        const titleSet = new Set(titles);
         const mappedCeIds = res.ownedCeIds.filter((id) => catalogById.has(id));
         const usableCeIds = mappedCeIds.filter((id) => {
           const c = catalogById.get(id);
@@ -1758,6 +1770,10 @@ function bindCaptureImport() {
         if (titles.length === 0 && usableCeIds.length === 0) {
           throw new Error("没有识别到可导入的持有从者或可用羁绊礼装");
         }
+        const hasBondData = res.stats.bondRows > 0;
+        const maxBondTitles = hasBondData
+          ? res.maxBondServantTitles.filter((t) => titleSet.has(t))
+          : null;
 
         const when = formatCaptureTime(res.snapshotTime);
         const curName = activeSlot()?.name ?? "";
@@ -1765,12 +1781,21 @@ function bindCaptureImport() {
           `文件「${f.name}」已在本机解析${when ? `（快照时间 ${when}）` : ""}：`,
           `持有从者 ${titles.length} 名、5★ 满破羁绊礼装 ${usableCeIds.length} 张。`,
         ];
+        if (hasBondData) {
+          detail.push(
+            `已识别满羁绊从者 ${maxBondTitles?.length ?? 0} 名（羁绊等级已达当前上限，自动打「满羁绊」标记）。`,
+          );
+        } else {
+          detail.push("文件里没有从者羁绊数据，本次不会改动满羁绊标记。");
+        }
         if (filteredCe > 0) {
           detail.push(`另有 ${filteredCe} 张 5★ 满破羁绊礼装因加成低于 5% 被计算器过滤。`);
         }
         detail.push(
           "",
-          `「新建账号槽」会保留现有账号；「覆盖当前账号」只替换当前「${curName}」的持有从者/礼装，不在快照中的锁定与满羁绊标记会被移除，其余设置保留。`,
+          hasBondData
+            ? `「新建账号槽」会保留现有账号；「覆盖当前账号」会替换当前「${curName}」的持有从者/礼装与满羁绊标记，不在快照中的锁定会被移除，其余设置保留。`
+            : `「新建账号槽」会保留现有账号；「覆盖当前账号」只替换当前「${curName}」的持有从者/礼装，不在快照中的锁定会被移除，满羁绊标记保持不变，其余设置保留。`,
           "原始文件包含账号快照，本工具只在本地读取，不会保存或上传它。",
         );
         const choice = await askChoice({
@@ -1779,20 +1804,22 @@ function bindCaptureImport() {
           a: "新建账号槽（推荐）",
           b: `覆盖当前账号「${curName}」`,
         });
+        const bondHint = hasBondData ? `、${maxBondTitles?.length ?? 0} 名满羁绊` : "";
         if (choice === "a") {
           const config = defaultSlotConfig(
             new Set(titles),
             new Map(usableCeIds.map((id) => [id, true] as [string, boolean])),
+            maxBondTitles ?? [],
           );
           if (importConfigAsNewSlot(captureSlotName(res.snapshotTime), config)) {
             hint(
-              `已新建账号槽「${activeSlot()?.name ?? ""}」：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装`,
+              `已新建账号槽「${activeSlot()?.name ?? ""}」：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装${bondHint}`,
             );
           }
         } else if (choice === "b") {
-          overwriteCurrentWithCapture(titles, usableCeIds);
+          overwriteCurrentWithCapture(titles, usableCeIds, maxBondTitles);
           hint(
-            `已覆盖当前账号「${curName}」的持有数据：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装`,
+            `已覆盖当前账号「${curName}」的持有数据：${titles.length} 名从者、${usableCeIds.length} 张 5★ 满破羁绊礼装${bondHint}`,
           );
         }
       } catch (e) {

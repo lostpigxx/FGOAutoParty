@@ -1,4 +1,5 @@
 // 解析 FGO 登录/统计 JSON（toplogin / fgo-stat-exporter 导出），只提取本工具需要的持有信息。
+// 除持有从者/礼装外，也从 userSvtCollection 读取羁绊等级与羁绊上限解放次数，用于自动标记满羁绊。
 // 支持：已解码的 JSON；国服/台服常见的 URL 编码 base64 响应体。
 // 不保留玩家 ID、昵称、好友码、道具等任何其它字段。
 
@@ -21,6 +22,10 @@ export interface CaptureImportStats {
   ceRows: number;
   /** 去重后、至少有一张 limitCount >= 4 的羁绊礼装数 */
   ownedMlbCeCount: number;
+  /** userSvtCollection 中匹配到已持有从者的记录数（0 = 文件不含从者羁绊数据） */
+  bondRows: number;
+  /** 羁绊等级已达当前上限的从者数 */
+  maxBondServantCount: number;
   /** 未命中映射的记录数（其他礼装、芙芙、礼装经验卡等） */
   ignoredRows: number;
 }
@@ -30,6 +35,8 @@ export interface CaptureImportResult {
   ownedServantTitles: string[];
   /** 去重后满破（至少一张 limitCount >= 4）的本地羁绊礼装 id */
   ownedCeIds: string[];
+  /** 去重后达到当前羁绊等级上限的本地从者 title */
+  maxBondServantTitles: string[];
   /** 快照时间（Unix 秒）；响应未提供时为 null */
   snapshotTime: number | null;
   stats: CaptureImportStats;
@@ -79,7 +86,15 @@ function normalizeSvtId(v: unknown): string | null {
 }
 
 /**
- * 解析抓包 JSON，返回本工具可用的持有从者与满破羁绊礼装。
+ * 基础羁绊等级上限：玛修（svtId 800100）为 5，其余从者为 10。
+ * 当前上限 = 基础上限 + friendshipExceedCount（使用梦火/大梦火解放的次数）。
+ * 不写死最高 16：未来继续开放上限时 exceedCount 也会随之增加。
+ */
+const BASE_BOND_CAP: Record<string, number> = { "800100": 5 };
+const DEFAULT_BOND_CAP = 10;
+
+/**
+ * 解析抓包 JSON，返回本工具可用的持有从者、满破羁绊礼装与满羁绊从者。
  * 约定了 data/svt-map.json 的映射（由 scripts/build-svt-map.mjs 生成）。
  */
 export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportResult {
@@ -116,7 +131,21 @@ export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportRes
     throw new Error("登录响应中没有 userSvt / userSvtStorage 数据");
   }
 
+  /** 每个从者的图鉴/羁绊信息，同一 svtId 以较新的 cache.updated 为准 */
+  const collection = new Map<string, Rec>();
+  for (const section of sections) {
+    const list = section.userSvtCollection;
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const row = asRecord(item);
+      if (!row) continue;
+      const svtId = normalizeSvtId(row.svtId);
+      if (svtId !== null) collection.set(svtId, row);
+    }
+  }
+
   const ownedSv = new Set<string>();
+  const ownedSvtIds = new Set<string>();
   const ceMlb = new Map<string, boolean>();
   let servantRows = 0;
   let ceRows = 0;
@@ -130,6 +159,7 @@ export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportRes
     const title = map.servants[svtId];
     if (typeof title === "string" && title) {
       ownedSv.add(title);
+      ownedSvtIds.add(svtId);
       servantRows++;
       continue;
     }
@@ -142,6 +172,21 @@ export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportRes
       continue;
     }
     ignoredRows++;
+  }
+
+  const maxBondSv = new Set<string>();
+  let bondRows = 0;
+  for (const svtId of ownedSvtIds) {
+    const row = collection.get(svtId);
+    if (!row) continue;
+    bondRows++;
+    const title = map.servants[svtId];
+    if (!title) continue;
+    const rank = Number(row.friendshipRank);
+    const exceed = Number(row.friendshipExceedCount);
+    if (!Number.isFinite(rank) || !Number.isFinite(exceed)) continue;
+    const cap = (BASE_BOND_CAP[svtId] ?? DEFAULT_BOND_CAP) + Math.max(0, Math.floor(exceed));
+    if (rank >= cap) maxBondSv.add(title);
   }
 
   const ownedCeIds = [...ceMlb]
@@ -158,6 +203,7 @@ export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportRes
   return {
     ownedServantTitles: [...ownedSv],
     ownedCeIds,
+    maxBondServantTitles: [...maxBondSv],
     snapshotTime,
     stats: {
       totalRows: rows.length,
@@ -165,6 +211,8 @@ export function parseCaptureJson(input: string, map: SvtIdMap): CaptureImportRes
       ownedServantCount: ownedSv.size,
       ceRows,
       ownedMlbCeCount: ownedCeIds.length,
+      bondRows,
+      maxBondServantCount: maxBondSv.size,
       ignoredRows,
     },
   };

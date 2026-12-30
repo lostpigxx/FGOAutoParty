@@ -109,7 +109,7 @@
       <div class="row">
         <button id="exportConfig" title="把当前持有/锁定/筛选等全部配置导出为 JSON 文件（浏览器下载，可用「导入配置」恢复）">导出配置</button>
         <button id="importConfig" title="导入单账号 JSON 配置（可选择新建账号槽或覆盖当前账号）">导入配置</button>
-        <button id="importCapture" title="导入 FGO 登录/统计 JSON（如 fgo-stat-exporter 导出），自动识别持有从者与 5★ 满破羁绊礼装；仅在本机解析，不上传文件">导入抓包</button>
+        <button id="importCapture" title="导入 FGO 登录/统计 JSON（如 fgo-stat-exporter 导出），自动识别持有从者、5★ 满破羁绊礼装与满羁绊从者；仅在本机解析，不上传文件">导入抓包</button>
         <button id="exportAllConfig" title="把全部账号配置槽导出为一个 JSON 备份文件">导出全部账号</button>
         <button id="importAllConfig" title="从全部账号备份 JSON 追加导入账号配置槽（不会覆盖现有账号）">导入全部账号</button>
         <input type="file" id="importFile" accept=".json,application/json" hidden />
@@ -137,7 +137,7 @@
           <li><strong>配队配置</strong>：可保存多个配队，每个配队只记录「锁定从者」与「职阶筛选」。点击配队名即可快速切换；修改锁定或职阶筛选会自动保存到当前配队。新建会复制当前配队的锁定与职阶到新配队，支持重命名和删除，其它账号设置不受切换影响。</li>
           <li><strong>多标签页</strong>：每个账号配置槽单独存储，不同标签页可以查看不同账号，修改会自动同步；每个标签页记住自己的当前账号（刷新不丢）。</li>
           <li><strong>备份与导入</strong>：「导出配置 / 导入配置」可备份或恢复单个账号配置；「导出全部账号 / 导入全部账号」可备份全部配置槽（导入为追加，不覆盖现有账号）。导入单账号文件时可选择「新建账号槽（推荐）」或「覆盖当前账号」。</li>
-          <li><strong>从抓包导入</strong>：「导入抓包」可读取 FGO 登录响应 / fgo-stat-exporter 统计 JSON（已解码 JSON 或国服/台服 base64 响应体），自动勾选持有从者与 5★ 满破羁绊礼装（加成低于 5% 的礼装仍会被计算器过滤）。选择「新建账号槽」会保留现有账号；「覆盖当前账号」只替换持有数据，并移除快照中已不存在的锁定/满羁绊标记。文件仅在浏览器本地解析，不会上传；原始快照包含账号敏感信息，请勿分享或提交到仓库。</li>
+          <li><strong>从抓包导入</strong>：「导入抓包」可读取 FGO 登录响应 / fgo-stat-exporter 统计 JSON（已解码 JSON 或国服/台服 base64 响应体），自动勾选持有从者与 5★ 满破羁绊礼装（加成低于 5% 的礼装仍会被计算器过滤），并按 <code>userSvtCollection</code> 的羁绊等级与羁绊上限解放次数自动标记满羁绊从者（当前上限 = 基础上限：玛修 5 / 其余 10 + 已解放次数）。选择「新建账号槽」会保留现有账号；「覆盖当前账号」会替换持有数据与满羁绊标记（不在快照中的锁定会被移除；若文件不含羁绊数据则保留原满羁绊标记）。文件仅在浏览器本地解析，不会上传；原始快照包含账号敏感信息，请勿分享或提交到仓库。</li>
           <li><strong>礼装卡面</strong>：已转换为 WebP 缩小体积；礼装列表/结果中优先加载 WebP，未转换的新图会自动回退 PNG。</li>
           <li>你的配置会<strong>自动保存在本机浏览器</strong>（localStorage），刷新/重开不丢失；需要备份请使用导出功能。</li>
         </ul>

@@ -667,6 +667,10 @@ test("导入抓包 JSON: 新建账号槽，识别持有从者与满破 5★ 羁�
           { svtId: "9406740", limitCount: 4 }, // 梦想衣橱，满破但加成 2.5% → 计算器过滤
           { svtId: "9501300", limitCount: 0 }, // 芙芙（未映射，应忽略）
         ],
+        userSvtCollection: [
+          { svtId: "100100", friendshipRank: "10", friendshipExceedCount: "0" }, // 满羁绊
+          { svtId: "200100", friendshipRank: "10", friendshipExceedCount: "1" }, // 上限 11，未满
+        ],
       },
     },
   };
@@ -681,13 +685,17 @@ test("导入抓包 JSON: 新建账号槽，识别持有从者与满破 5★ 羁�
   await expect(page.locator("#choiceText")).toContainText(
     "另有 1 张 5★ 满破羁绊礼装因加成低于 5% 被计算器过滤",
   );
+  await expect(page.locator("#choiceText")).toContainText("已识别满羁绊从者 1 名");
   await page.click("#choiceA");
 
   await expect(page.locator("#slotTabs .slot-chip.active")).toContainText("抓包导入");
   await expect(page.locator("#slotTabs .slot-chip")).toHaveCount(2);
-  await expect(page.locator("#configHint")).toContainText("2 名从者、1 张 5★ 满破羁绊礼装");
+  await expect(page.locator("#configHint")).toContainText(
+    "2 名从者、1 张 5★ 满破羁绊礼装、1 名满羁绊",
+  );
   const cfg = await activeSlotConfig(page);
   expect(cfg.ownedCes).toEqual([["910", true]]);
+  expect(cfg.maxBondSv).toEqual(["阿尔托莉雅·潘德拉贡"]);
   expect(cfg.svMode).toBe("owned");
   expect([...cfg.svList].sort()).toEqual(["卫宫", "阿尔托莉雅·潘德拉贡"].sort());
   // 原始抓包内容不应被写入 localStorage

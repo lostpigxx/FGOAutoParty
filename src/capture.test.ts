@@ -5,8 +5,10 @@ const map: SvtIdMap = {
   version: 1,
   servants: {
     "100100": "阿尔托莉雅·潘德拉贡",
+    "100300": "阿尔托莉雅·潘德拉贡〔Lily〕",
     "200100": "吉尔伽美什",
-    "403000": "玛修·基列莱特",
+    "300100": "未持有从者",
+    "800100": "玛修·基列莱特",
   },
   ces: {
     "9401970": "330",
@@ -50,6 +52,8 @@ describe("抓包 JSON 解析", () => {
       ownedServantCount: 2,
       ceRows: 3,
       ownedMlbCeCount: 1,
+      bondRows: 0,
+      maxBondServantCount: 0,
       ignoredRows: 2,
     });
   });
@@ -58,11 +62,44 @@ describe("抓包 JSON 解析", () => {
     const text = login({
       replaced: {
         userSvt: [{ svtId: 100100, limitCount: 4 }],
-        userSvtStorage: [{ svtId: 403000, limitCount: 4 }],
+        userSvtStorage: [{ svtId: 800100, limitCount: 4 }],
       },
     });
     const r = parseCaptureJson(text, map);
     expect(r.ownedServantTitles).toEqual(["阿尔托莉雅·潘德拉贡", "玛修·基列莱特"]);
+  });
+
+  it("从 userSvtCollection 读取羁绊信息并标记满羁绊从者", () => {
+    const text = login({
+      replaced: {
+        userSvt: [
+          { svtId: "100100", limitCount: "4" },
+          { svtId: "100300", limitCount: "4" },
+          { svtId: "200100", limitCount: "4" },
+          { svtId: "800100", limitCount: "4" },
+        ],
+        userSvtCollection: [
+          // 普通从者基础上限 10 + 0 = 10，已满
+          { svtId: "100100", friendshipRank: "10", friendshipExceedCount: "0" },
+          // 基础上限 10 + 已解放 1 = 11，当前 10 级，未满
+          { svtId: "100300", friendshipRank: "10", friendshipExceedCount: "1" },
+          // 玛修基础上限 5 + 已解放 3 = 8，当前 8 级，已满
+          { svtId: "800100", friendshipRank: "8", friendshipExceedCount: "3" },
+          // 未持有的从者不参与满羁绊标记
+          { svtId: "300100", friendshipRank: "10", friendshipExceedCount: "0" },
+        ],
+      },
+    });
+    const r = parseCaptureJson(text, map);
+    expect(r.ownedServantTitles).toEqual([
+      "阿尔托莉雅·潘德拉贡",
+      "阿尔托莉雅·潘德拉贡〔Lily〕",
+      "吉尔伽美什",
+      "玛修·基列莱特",
+    ]);
+    expect(r.maxBondServantTitles).toEqual(["阿尔托莉雅·潘德拉贡", "玛修·基列莱特"]);
+    expect(r.stats.bondRows).toBe(3);
+    expect(r.stats.maxBondServantCount).toBe(2);
   });
 
   it("接受 URL 编码的 base64 响应体（国服/台服原始 body）", () => {
